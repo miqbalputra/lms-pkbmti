@@ -9,12 +9,12 @@ import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Select } from './ui/select'
 
-type Grade = { jenjang: number; userId: string; subjects?: { id: string; namaMapel: string }[] }
+type SubjectAssignment = { id: string; namaMapel: string; userId: string; teacherName?: string }
+type Grade = { jenjang: number; subjects: SubjectAssignment[]; teachers?: { id: string; nama: string }[] }
 export type ReportCPAssignments = {
   year: { id: string; namaTahunAjaran: string }
   isAdmin: boolean
   grades: Grade[]
-  teachers: { id: string; nama: string }[]
 }
 type Definition = { id: string; label: string }
 type Template = { revision: number; cps: Definition[]; archived: boolean }
@@ -59,15 +59,15 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
   const tokenRef = useRef(token)
   tokenRef.current = token
   const selected = metadata?.grades.find(row => String(row.jenjang) === grade)
-  const subjectName = selected?.subjects?.find(row => row.id === subject)?.namaMapel
+  const selectedSubject = selected?.subjects.find(row => row.id === subject)
   const year = metadata?.year.id || ''
-  const path = year && grade && subject
+  const path = metadata && !metadata.isAdmin && year && grade && subject
     ? `/rapor-sumatif/cp-templates/${grade}?${new URLSearchParams({ tahunAjaranId: year, semester, mapelId: subject })}`
     : ''
   const templateDirty = !!template && !sameCPs(cps, template.cps)
   const missingDescriptions = !cps.length || cps.some(cp => !cp.label.trim())
   const removesSavedCP = !!template?.cps.some(saved => !cps.some(cp => cp.id === saved.id))
-  const assignmentDirty = !!metadata?.isAdmin && !!selected && teacher !== selected.userId
+  const assignmentDirty = !!metadata?.isAdmin && !!selectedSubject && teacher !== selectedSubject.userId
   const canAutosaveTemplate = templateDirty && !template?.archived && !missingDescriptions && !removesSavedCP
   useReportAutosave(!busy && !error && (assignmentDirty || canAutosaveTemplate), metadata?.isAdmin ? teacher : cps, () => save(true))
 
@@ -76,11 +76,14 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
     void request('/rapor-sumatif/cp-assignments', tokenRef.current, 'GET', undefined, controller.signal)
       .then((data: ReportCPAssignments) => {
         if (controller.signal.aborted) return
-        const row = data.grades.find(item => item.jenjang === initialGrade) || data.grades[0]
+        const requestedGrade = data.grades.find(item => item.jenjang === initialGrade)
+        const row = requestedGrade || data.grades[0]
+        const mapel = requestedGrade?.subjects.find(item => item.id === initialSubject) || (data.isAdmin ? row?.subjects[0] : undefined)
+        if (!mapel && initialEntry.current !== 'other-subject') initialEntry.current = undefined
         setMetadata(data)
         setGrade(String(row?.jenjang || ''))
-        setTeacher(row?.userId || '')
-        setSubject(row?.subjects?.some(item => item.id === initialSubject) ? initialSubject || '' : '')
+        setTeacher(mapel?.userId || '')
+        setSubject(mapel?.id || '')
       })
       .catch(e => { if (!controller.signal.aborted) setError(e.message) })
     return () => controller.abort()
@@ -152,11 +155,13 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
     setBusy(true)
     setError('')
     try {
-      if (metadata?.isAdmin && selected) {
-        await request(`/rapor-sumatif/cp-assignments/${grade}?${new URLSearchParams({ tahunAjaranId: year })}`, token, 'PUT', { userId: teacher })
-        setMetadata({ ...metadata, grades: metadata.grades.map(row => row === selected ? { ...row, userId: teacher } : row) })
+      if (metadata?.isAdmin && selected && selectedSubject) {
+        await request(`/rapor-sumatif/cp-assignments/${grade}?${new URLSearchParams({ tahunAjaranId: year, mapelId: selectedSubject.id })}`, token, 'PUT', { userId: teacher })
+        const teacherName = selected.teachers?.find(row => row.id === teacher)?.nama
+        const subjects = selected.subjects.map(row => row === selectedSubject ? { ...row, userId: teacher, teacherName } : row)
+        setMetadata({ ...metadata, grades: metadata.grades.map(row => row === selected ? { ...row, subjects } : row) })
         setLastSave(automatic ? 'automatic' : 'manual')
-        if (!automatic) toast.success(teacher ? `Guru CP Kelas ${grade} ditetapkan` : `Penugasan CP Kelas ${grade} dilepas`)
+        if (!automatic) toast.success(teacher ? `Guru penyusun CP ${selectedSubject.namaMapel} ditetapkan` : `Penugasan CP ${selectedSubject.namaMapel} dilepas`)
         setDirty(false)
       } else if (template && path) {
         const data: Template = await request(path, token, 'PUT', { revision: template.revision, cps: latestCPs.current })
@@ -180,7 +185,7 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
 
   useEffect(() => {
     actionsRef.current = { save, discard: async () => {
-      setTeacher(selected?.userId || '')
+      setTeacher(selectedSubject?.userId || '')
       setCPs(template?.cps || [])
       setError('')
       setDirty(false)
@@ -200,31 +205,43 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
       <div className="grid gap-3 md:grid-cols-3">
         <div><Label htmlFor="report-cp-grade">Jenjang</Label><Select id="report-cp-grade" disabled={busy} value={grade} onChange={e => {
           const value = e.target.value
-          changeSelection(() => { setGrade(value); setSubject(''); setTeacher(metadata.grades.find(row => String(row.jenjang) === value)?.userId || '') })
+          const first = metadata.isAdmin ? metadata.grades.find(row => String(row.jenjang) === value)?.subjects[0] : undefined
+          changeSelection(() => { setGrade(value); setSubject(first?.id || ''); setTeacher(first?.userId || '') })
         }}>{metadata.grades.map(row => <option key={row.jenjang} value={row.jenjang}>Kelas {row.jenjang}</option>)}</Select></div>
-        {metadata.isAdmin ? <div><Label htmlFor="report-cp-teacher">Guru penyusun CP</Label><Select id="report-cp-teacher" disabled={busy} value={teacher} onChange={e => { setTeacher(e.target.value); setDirty(e.target.value !== selected?.userId) }}>
+        {!metadata.isAdmin && <div><Label htmlFor="report-cp-semester">Semester CP</Label><Select id="report-cp-semester" disabled={busy} value={semester} onChange={e => { const value = e.target.value; changeSelection(() => setSemester(value)) }}><option>Ganjil</option><option>Genap</option></Select></div>}
+        <div><Label htmlFor="report-cp-subject">Mata pelajaran CP</Label><Select ref={subjectSelect} id="report-cp-subject" disabled={busy || !selected?.subjects.length} value={subject} onChange={e => {
+          const value = e.target.value
+          const mapel = selected?.subjects.find(row => row.id === value)
+          changeSelection(() => { setSubject(value); setTeacher(mapel?.userId || '') })
+        }}>
+          <option value="">Pilih mata pelajaran</option>{selected?.subjects.map(row => <option key={row.id} value={row.id}>{row.namaMapel}</option>)}
+        </Select></div>
+        {metadata.isAdmin && <div><Label htmlFor="report-cp-teacher">Guru penyusun CP</Label><Select id="report-cp-teacher" disabled={busy || !selectedSubject} value={teacher} onChange={e => { setTeacher(e.target.value); setDirty(e.target.value !== selectedSubject?.userId); setError(''); setLastSave(undefined) }}>
           <option value="">Belum ditugaskan</option>
-          {!!selected?.userId && !metadata.teachers.some(row => row.id === selected.userId) && <option value={selected.userId} disabled>Akun guru tidak aktif</option>}
-          {metadata.teachers.map(row => <option key={row.id} value={row.id}>{row.nama}</option>)}
-        </Select></div> : <>
-          <div><Label htmlFor="report-cp-semester">Semester CP</Label><Select id="report-cp-semester" disabled={busy} value={semester} onChange={e => { const value = e.target.value; changeSelection(() => setSemester(value)) }}><option>Ganjil</option><option>Genap</option></Select></div>
-          <div><Label htmlFor="report-cp-subject">Mata pelajaran CP</Label><Select ref={subjectSelect} id="report-cp-subject" disabled={busy || !selected?.subjects?.length} value={subject} onChange={e => { const value = e.target.value; changeSelection(() => setSubject(value)) }}>
-            <option value="">Pilih mata pelajaran</option>{selected?.subjects?.map(row => <option key={row.id} value={row.id}>{row.namaMapel}</option>)}
-          </Select></div>
-        </>}
+          {!!selectedSubject?.userId && !selected?.teachers?.some(row => row.id === selectedSubject.userId) && <option value={selectedSubject.userId} disabled>{selectedSubject.teacherName || 'Guru sebelumnya'} (penugasan lama)</option>}
+          {selected?.teachers?.map(row => <option key={row.id} value={row.id}>{row.nama}</option>)}
+        </Select></div>}
       </div>
       {metadata.isAdmin && <>
-        <p className="text-sm text-muted-foreground">Satu guru menyusun CP untuk jenjang ini di semester Ganjil dan Genap. Saat guru diganti, daftar CP yang sudah tersimpan tetap tersedia bagi guru pengganti.</p>
-        <Button disabled={busy || teacher === selected?.userId} onClick={() => void save().catch(() => {})}>Simpan penugasan</Button>
+        <p className="text-sm text-muted-foreground">Pilih guru aktif yang mengajar atau menjadi wali kelas di jenjang ini. Penugasan berlaku untuk mata pelajaran yang dipilih di semester Ganjil dan Genap. Saat guru diganti, daftar CP yang tersimpan tersedia bagi guru pengganti.</p>
+        {!!selectedSubject && !selected?.teachers?.length && <p className="text-sm text-muted-foreground">Belum ada guru aktif yang mengajar atau menjadi wali kelas di jenjang ini.</p>}
+        <Button disabled={busy || !assignmentDirty} onClick={() => void save().catch(() => {})}>Simpan penugasan</Button>
         <p role="status" className="text-sm text-muted-foreground">{busy ? 'Menyimpan penugasan…' : assignmentDirty ? 'Perubahan penugasan belum tersimpan.' : lastSave ? 'Penugasan tersimpan.' : 'Perubahan penugasan disimpan otomatis.'}</p>
+        {!!selected?.subjects.length && <section aria-labelledby="report-cp-assignment-list" className="space-y-2 border-t pt-3">
+          <h4 id="report-cp-assignment-list" className="font-semibold">Daftar penugasan Kelas {grade}</h4>
+          <dl className="divide-y text-sm">{selected.subjects.map(mapel => <div key={mapel.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
+            <dt className="font-medium">{mapel.namaMapel}</dt>
+            <dd className="text-muted-foreground">{mapel.teacherName || (mapel.userId ? 'Guru sebelumnya' : 'Belum ditugaskan')}</dd>
+          </div>)}</dl>
+        </section>}
       </>}
-      {!metadata.isAdmin && !selected?.subjects?.length && <p className="text-sm text-muted-foreground">Minta admin menambahkan mata pelajaran pada rombel jenjang ini.</p>}
+      {metadata.isAdmin && !selected?.subjects.length && <p className="text-sm text-muted-foreground">Tambahkan mata pelajaran pada rombel jenjang ini untuk mengatur penugasannya.</p>}
       {!metadata.isAdmin && !!selected?.subjects?.length && !subject && <p className="rounded-lg border bg-muted/40 p-3 text-sm">Pilih <strong>Mata pelajaran CP</strong> untuk menambah atau mengedit daftar CP mapel tersebut.</p>}
     </>}
     {path && !template && !error && <p role="status">Memuat daftar CP…</p>}
     {template && <section className="space-y-3 border-t pt-4" aria-labelledby="report-grade-cp-list-title">
       <div>
-        <h4 id="report-grade-cp-list-title" className="font-semibold">Daftar CP {subjectName}</h4>
+        <h4 id="report-grade-cp-list-title" className="font-semibold">Daftar CP {selectedSubject?.namaMapel}</h4>
         <p className="mt-1 text-sm text-muted-foreground">Kelas {grade} · Semester {semester}. Daftar CP dipakai bersama oleh rombel satu jenjang. Rombel dengan daftar CP lama yang berbeda tetap memakai daftar lamanya.</p>
       </div>
       {template.archived && <p role="status" className="text-sm text-muted-foreground">Semester diarsipkan. Daftar CP hanya dapat dilihat.</p>}

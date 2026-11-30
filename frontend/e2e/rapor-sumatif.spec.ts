@@ -18,8 +18,16 @@ test('penugasan CP jenjang sampai rapor terbit dan PDF kelas', async ({ page, br
   await expect(page.getByRole('heading', { name: 'Rapor Semester', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Penugasan CP', exact: true }).click()
   await page.getByLabel('Jenjang', { exact: true }).selectOption({ label: 'Kelas 1' })
-  await page.getByLabel('Guru penyusun CP', { exact: true }).selectOption({ label: 'Tutor Rapor' })
-  await expect(page.getByRole('status').getByText('Penugasan tersimpan.', { exact: true })).toBeVisible()
+  const assignmentSubject = page.getByLabel('Mata pelajaran CP', { exact: true })
+  const assignmentTeacher = page.getByLabel('Guru penyusun CP', { exact: true })
+  const assignmentSaved = page.getByRole('status').getByText('Penugasan tersimpan.', { exact: true })
+  await assignmentSubject.selectOption({ label: 'Bahasa Indonesia' })
+  await assignmentTeacher.selectOption({ label: 'Tutor Rapor' })
+  await expect(assignmentSaved).toBeVisible()
+  await assignmentSubject.selectOption({ label: 'Matematika Uji' })
+  await expect(assignmentTeacher).toHaveValue('')
+  await assignmentTeacher.selectOption({ label: 'Tutor Rapor' })
+  await expect(assignmentSaved).toBeVisible()
   const teacherContext = await browser.newContext({ baseURL })
   try {
     await teacherContext.addInitScript(() => localStorage.setItem('pkbmti-lms-install-prompt:last-dismissed-at', String(Date.now())))
@@ -141,6 +149,11 @@ test('penugasan CP jenjang sampai rapor terbit dan PDF kelas', async ({ page, br
   } finally {
     await teacherContext.close()
   }
+  await assignmentTeacher.selectOption({ label: 'Tutor Mapel Rapor' })
+  await expect(assignmentSaved).toBeVisible()
+  const assignments = page.getByRole('region', { name: 'Daftar penugasan Kelas 1' })
+  await expect(assignments.getByText('Bahasa Indonesia', { exact: true }).locator('..')).toContainText('Tutor Rapor')
+  await expect(assignments.getByText('Matematika Uji', { exact: true }).locator('..')).toContainText('Tutor Mapel Rapor')
   await page.getByRole('button', { name: 'Kembali ke nilai per rombel', exact: true }).click()
   const klass = page.getByLabel('Kelas rapor')
   await klass.selectOption({ label: 'Kelas 1 S' })
@@ -214,7 +227,7 @@ test('penugasan CP jenjang sampai rapor terbit dan PDF kelas', async ({ page, br
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 })
 
-test('tutor mapel melihat kelas penugasannya dan tidak dapat menerbitkan rapor', async ({ page }) => {
+test('tutor menyusun CP mapel penugasannya dan tidak dapat menerbitkan rapor', async ({ page }) => {
   test.skip(process.env.E2E_RAPOR_ISOLATED !== '1', 'Memerlukan database harness terisolasi.')
   await page.goto('/')
   await page.getByPlaceholder('Masukkan username atau email').fill('guru-rapor')
@@ -233,9 +246,17 @@ test('tutor mapel melihat kelas penugasannya dan tidak dapat menerbitkan rapor',
   await page.getByRole('button', { name: 'Simpan nilai', exact: true }).click()
   await expect(page.getByLabel('Siswa B CP 1', { exact: true })).toHaveValue('88')
   await expect(page.getByText('Nilai yang tersimpan sudah tersedia untuk wali kelas.', { exact: true })).toBeVisible()
-  for (const label of ['Pemeriksaan & cetak', 'Leger', 'Pengaturan', 'Kelola CP', 'Edit CP', 'Tambah CP 3', 'Tambah CP mapel lain']) {
+  for (const label of ['Pemeriksaan & cetak', 'Leger', 'Pengaturan', 'Edit CP', 'Tambah CP 3']) {
     await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0)
   }
+  await page.getByRole('button', { name: 'Kelola CP', exact: true }).click()
+  const cpSubject = page.getByLabel('Mata pelajaran CP', { exact: true })
+  await expect(cpSubject.getByRole('option', { name: 'Bahasa Indonesia', exact: true })).toHaveCount(0)
+  await cpSubject.selectOption({ label: 'Matematika Uji' })
+  const cp1 = page.getByLabel('CP 1', { exact: true })
+  await expect(cp1).toHaveValue('menjumlahkan bilangan')
+  await cp1.fill('Menjumlahkan bilangan cacah')
+  await expect(page.getByRole('status').getByText('Tersimpan otomatis.', { exact: true })).toBeVisible()
 })
 
 test('tutor tanpa kelas mendapat petunjuk penugasan', async ({ page }) => {

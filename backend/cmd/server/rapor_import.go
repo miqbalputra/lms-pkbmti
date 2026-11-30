@@ -272,7 +272,7 @@ func (s *Server) reportImportConfirm(c *fiber.Ctx) error {
 		return fiber.ErrBadRequest
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if e := lockReportCPAssignment(tx, k); e != nil {
+		if e := lockReportCPGrade(tx, k.TahunAjaranID, k.Jenjang); e != nil {
 			return e
 		}
 		var imp ReportImport

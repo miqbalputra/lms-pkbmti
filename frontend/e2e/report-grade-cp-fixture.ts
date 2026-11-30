@@ -8,7 +8,7 @@ export async function saveFixtureGradeCP(request: APIRequestContext, adminToken:
   const { accessToken, user } = await login.json()
   const { jenjang, tahunAjaranId } = state.class
   const year = `?tahunAjaranId=${tahunAjaranId}`
-  const assignment = await request.put(`/api/rapor-sumatif/cp-assignments/${jenjang}${year}`, { headers, data: { userId: user.id } })
+  const assignment = await request.put(`/api/rapor-sumatif/cp-assignments/${jenjang}${year}&mapelId=${mapelId}`, { headers, data: { userId: user.id } })
   expect(assignment.status(), await assignment.text()).toBe(200)
   const saved = await request.put(`/api/rapor-sumatif/cp-templates/${jenjang}${year}&semester=Ganjil&mapelId=${mapelId}`, {
     headers: { Authorization: `Bearer ${accessToken}` },

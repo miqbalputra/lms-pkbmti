@@ -196,11 +196,11 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     const controller = new AbortController()
     if (!readOnly) {
       void request('/rapor-sumatif/cp-assignments', tokenRef.current, 'GET', undefined, controller.signal)
-        .then(data => { if (!controller.signal.aborted) setCPAssignments(data) })
+        .then(data => { if (!controller.signal.aborted) { setCPAssignments(data); setCPAssignmentError(false) } })
         .catch(() => { if (!controller.signal.aborted) setCPAssignmentError(true) })
     }
     return () => controller.abort()
-  }, [readOnly])
+  }, [readOnly, gradeCPOpen])
   useEffect(() => {
     const controller = new AbortController()
     void request('/rapor-sumatif/ai/settings', tokenRef.current, 'GET', undefined, controller.signal)
@@ -557,9 +557,8 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
             </div>
             {cpSource === 'pending' && <p role="status" className="text-sm text-muted-foreground">Belum ada CP untuk mapel dan semester ini.{!isArchived && (canDraftGradeCP ? ' Tambahkan CP pertama agar nilai bisa diisi.' : isAdmin ? ' Tetapkan guru penyusun CP melalui Penugasan CP.' : ' Hubungi guru penyusun CP, atau minta admin memeriksa penugasannya.')}</p>}
             {cpSource === 'legacy' && <p className="rounded-lg bg-muted/50 p-3 text-sm">Rombel ini memakai daftar CP lama untuk menjaga keterkaitan nilai dan deskripsi yang sudah tersimpan.</p>}
-            {cpSource === 'shared' && !isArchived && !readOnly && !canDraftGradeCP && <p className="text-sm text-muted-foreground">Hubungi guru penyusun CP yang ditugaskan admin untuk mengedit atau menambah CP pada jenjang ini.</p>}
+            {cpSource === 'shared' && !isArchived && !readOnly && !canDraftGradeCP && <p className="text-sm text-muted-foreground">CP mapel ini dikelola oleh guru yang ditugaskan admin untuk mata pelajaran ini pada jenjang tersebut.</p>}
             {cps.length > 0 && <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{cps.map((cp, i) => <div key={cp.id} className="rounded-md border p-3 text-sm"><dt className="font-semibold">CP {i + 1}</dt><dd className="break-words">{cp.label}</dd></div>)}</dl>}
-            {canDraftGradeCP && !hasOtherCPSubjects && <p className="text-sm text-muted-foreground">Mapel lain akan tersedia setelah admin mendaftarkannya pada jenjang ini.</p>}
           </section>}
           {mapelId && cps.length > 0 && <><p className="text-sm text-muted-foreground">Nilai rapor adalah rata-rata CP yang terisi, dibulatkan. Tempel blok angka dari Excel ke sel nilai pertama.</p>
             <details className="rounded-lg border bg-muted/30 p-3 text-sm"><summary className="cursor-pointer font-semibold">Bantuan deskripsi otomatis dan manual</summary><p className="mt-2 text-sm text-muted-foreground">Deskripsi otomatis dirangkai dari hasil nilai CP tertinggi dan terendah. Jika hanya satu nilai terisi, sistem menampilkan capaian saja. Tinjau hasilnya setelah mengisi nilai.</p>

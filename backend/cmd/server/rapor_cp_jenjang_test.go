@@ -22,7 +22,7 @@ func (reportCPBeforeJenjang) TableName() string { return "report_cps" }
 
 func TestReportCPJenjangMigrationPreservesOldRows(t *testing.T) {
 	db := isolatedTestDB(t, t.Name())
-	if err := db.AutoMigrate(&reportCPBeforeJenjang{}, &ReportScore{}); err != nil {
+	if err := db.AutoMigrate(&reportCPBeforeJenjang{}, &ReportScore{}, &ReportCPAssignment{}, &ReportCPTemplate{}); err != nil {
 		t.Fatal(err)
 	}
 	old := reportCPBeforeJenjang{PeriodID: "old-period", MapelID: "mapel", Label: "Teks Lama", Urutan: 1}
@@ -33,6 +33,13 @@ func TestReportCPJenjangMigrationPreservesOldRows(t *testing.T) {
 	score := ReportScore{CPID: old.ID, StudentID: "old-student", Value: &value}
 	if err := db.Create(&score).Error; err != nil {
 		t.Fatal(err)
+	}
+	legacyAssignment := ReportCPAssignment{TahunAjaranID: "year", Jenjang: 1, UserID: "existing-teacher"}
+	sharedTemplate := ReportCPTemplate{TahunAjaranID: "year", Jenjang: 1, MapelID: "mapel", Semester: "Ganjil", Revision: 3, Definitions: `[{"id":"original","label":"membaca"}]`}
+	for _, row := range []interface{}{&legacyAssignment, &sharedTemplate} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := db.AutoMigrate(reportModels()...); err != nil {
 		t.Fatal(err)
@@ -47,6 +54,14 @@ func TestReportCPJenjangMigrationPreservesOldRows(t *testing.T) {
 	var persisted ReportScore
 	if err := db.First(&persisted, "id = ?", score.ID).Error; err != nil || persisted.CPID != old.ID || persisted.Value == nil || *persisted.Value != value {
 		t.Fatalf("old score changed: %+v (%v)", persisted, err)
+	}
+	owners, err := loadReportCPSubjectOwners(db, "year", 1)
+	if err != nil || owners.userID("mapel") != legacyAssignment.UserID {
+		t.Fatalf("old assignment changed: %+v (%v)", owners, err)
+	}
+	template, _, err := loadReportCPTemplate(db, "year", 1, "Ganjil", "mapel")
+	if err != nil || template.ID != sharedTemplate.ID || template.Revision != 3 || template.Definitions != sharedTemplate.Definitions {
+		t.Fatalf("saved template changed: %+v (%v)", template, err)
 	}
 }
 
@@ -87,6 +102,13 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 	legacy := class("T", 1)
 	matching := class("U", 1)
 	otherGrade := class("S", 2)
+	outside, _ := teacher("guru-jenjang-lain", nil)
+	create(&PenugasanGuruMapel{TutorID: *outside.TutorID, KelasID: otherGrade.ID, MapelID: mp.ID})
+	math := MataPelajaran{NamaMapel: "Matematika", KodeMapel: "CP-MTK", IsActive: true}
+	create(&math)
+	create(&KelasMapel{KelasID: parallel.ID, MapelID: math.ID})
+	legacyAssignment := ReportCPAssignment{TahunAjaranID: k.TahunAjaranID, Jenjang: k.Jenjang, UserID: owner.ID}
+	create(&legacyAssignment)
 	sharedStudent := students[0].ID
 	create(&RiwayatKelasPesertaDidik{PesertaDidikID: sharedStudent, KelasID: parallel.ID, TahunAjaranID: k.TahunAjaranID})
 	seedLegacy := func(row Kelas, label string) (ReportCP, PesertaDidik) {
@@ -113,8 +135,11 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 	base := "/api/rapor-sumatif"
 	year := "?tahunAjaranId=" + k.TahunAjaranID
 	scope := func(row Kelas, semester string) string { return year + "&kelasId=" + row.ID + "&semester=" + semester }
-	assign := base + "/cp-assignments/1" + year
+	assignBase := base + "/cp-assignments/1" + year
+	assign := assignBase + "&mapelId=" + mp.ID
+	assignMath := assignBase + "&mapelId=" + math.ID
 	template := base + "/cp-templates/1" + year + "&semester=Ganjil&mapelId=" + mp.ID
+	mathTemplate := base + "/cp-templates/1" + year + "&semester=Genap&mapelId=" + math.ID
 	gridPath := func(row Kelas, semester string) string {
 		return base + "/grid" + scope(row, semester) + "&mapelId=" + mp.ID
 	}
@@ -136,17 +161,40 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 		}
 	}
 	call("PUT", assign, ownerToken, fiber.Map{"userId": owner.ID}, 403, nil)
-	call("PUT", assign, admin, fiber.Map{"userId": owner.ID}, 200, nil)
-	var menu struct {
+	call("PUT", assignBase, admin, fiber.Map{"userId": owner.ID}, 400, nil)
+	call("PUT", assignMath, admin, fiber.Map{"userId": outside.ID}, 400, nil)
+	call("PUT", assignBase+"&mapelId=unknown", admin, fiber.Map{"userId": owner.ID}, 400, nil)
+	call("GET", mathTemplate, ownerToken, nil, 200, nil)
+	call("PUT", assignMath, admin, fiber.Map{"userId": other.ID}, 200, nil)
+	call("GET", mathTemplate, ownerToken, nil, 403, nil)
+	call("PUT", mathTemplate, ownerToken, fiber.Map{"revision": 0, "cps": []reportCPDefinition{{Label: "Menjumlahkan"}}}, 403, nil)
+	call("PUT", mathTemplate, otherToken, fiber.Map{"revision": 0, "cps": []reportCPDefinition{{Label: "Menjumlahkan"}}}, 200, nil)
+	call("GET", strings.Replace(mathTemplate, "Genap", "Ganjil", 1), otherToken, nil, 200, nil)
+	type assignmentMenu struct {
 		Grades []struct {
 			Jenjang  int
 			Subjects []MataPelajaran
+			Teachers []struct{ ID string }
 		}
 	}
+	var menu assignmentMenu
 	call("GET", base+"/cp-assignments", ownerToken, nil, 200, &menu)
 	if len(menu.Grades) != 1 || menu.Grades[0].Jenjang != 1 || len(menu.Grades[0].Subjects) != 1 || menu.Grades[0].Subjects[0].ID != mp.ID {
 		t.Fatalf("unexpected assignment menu: %+v", menu)
 	}
+	var otherMenu, adminMenu assignmentMenu
+	call("GET", base+"/cp-assignments", otherToken, nil, 200, &otherMenu)
+	if len(otherMenu.Grades) != 1 || len(otherMenu.Grades[0].Subjects) != 1 || otherMenu.Grades[0].Subjects[0].ID != math.ID {
+		t.Fatalf("unexpected math teacher menu: %+v", otherMenu)
+	}
+	call("GET", base+"/cp-assignments", admin, nil, 200, &adminMenu)
+	if len(adminMenu.Grades) < 2 || len(adminMenu.Grades[0].Teachers) != 2 || len(adminMenu.Grades[1].Teachers) != 1 || adminMenu.Grades[1].Teachers[0].ID != outside.ID {
+		t.Fatalf("admin eligible teachers cross grade boundaries: %+v", adminMenu)
+	}
+	newSubject := MataPelajaran{NamaMapel: "IPA", KodeMapel: "CP-IPA", IsActive: true}
+	create(&newSubject)
+	create(&KelasMapel{KelasID: parallel.ID, MapelID: newSubject.ID})
+	call("GET", strings.Replace(mathTemplate, math.ID, newSubject.ID, 1), ownerToken, nil, 403, nil)
 	defs := []reportCPDefinition{{Label: "Membaca teks"}}
 	request := fiber.Map{"revision": 0, "cps": defs}
 	call("PUT", template, admin, request, 403, nil)
@@ -209,7 +257,13 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 		t.Helper()
 		var result struct{ Document ReportDocument }
 		call("GET", base+"/document/"+student+scope(row, "Ganjil"), admin, nil, 200, &result)
-		return result.Document.Subjects[0]
+		for _, subject := range result.Document.Subjects {
+			if subject.MapelID == mp.ID {
+				return subject
+			}
+		}
+		t.Fatal("Bahasa Indonesia missing from report")
+		return ReportSubject{}
 	}
 	if d := document(parallel, sharedStudent); d.Score == nil || *d.Score != 94 || !strings.Contains(d.Strength, "membaca teks sederhana") {
 		t.Fatalf("shared CP not reflected in report: %+v", d)
@@ -225,5 +279,20 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 	}
 	if d := document(legacy, oldStudent.ID); d.Score == nil || *d.Score != 0 || !strings.Contains(d.Strength, "membilang sampai 20") {
 		t.Fatalf("local historical report changed: %+v", d)
+	}
+	beforeMath, _, err := loadReportCPTemplate(s.db, k.TahunAjaranID, 1, "Genap", math.ID)
+	if err != nil || beforeMath.ID == "" {
+		t.Fatalf("math template missing before unassignment: %+v (%v)", beforeMath, err)
+	}
+	call("PUT", assignMath, admin, fiber.Map{"userId": ""}, 200, nil)
+	call("GET", mathTemplate, otherToken, nil, 403, nil)
+	call("GET", mathTemplate, ownerToken, nil, 403, nil)
+	afterMath, _, err := loadReportCPTemplate(s.db, k.TahunAjaranID, 1, "Genap", math.ID)
+	if err != nil || afterMath.ID != beforeMath.ID || afterMath.Definitions != beforeMath.Definitions {
+		t.Fatalf("unassignment changed a saved template: %+v (%v)", afterMath, err)
+	}
+	var oldAssignment ReportCPAssignment
+	if err := s.db.First(&oldAssignment, "id = ?", legacyAssignment.ID).Error; err != nil || oldAssignment.UserID != legacyAssignment.UserID {
+		t.Fatalf("legacy assignment row changed: %+v (%v)", oldAssignment, err)
 	}
 }

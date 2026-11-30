@@ -20,6 +20,14 @@ type ReportCPAssignment struct {
 	UserID        string `gorm:"not null" json:"userId"`
 }
 
+type ReportCPSubjectAssignment struct {
+	Base
+	TahunAjaranID string `gorm:"uniqueIndex:report_cp_subject_assignment;not null"`
+	Jenjang       int    `gorm:"uniqueIndex:report_cp_subject_assignment;not null"`
+	MapelID       string `gorm:"uniqueIndex:report_cp_subject_assignment;not null"`
+	UserID        string `gorm:"not null"`
+}
+
 type ReportCPTemplate struct {
 	Base
 	TahunAjaranID string `gorm:"uniqueIndex:report_cp_template;not null"`
@@ -43,6 +51,46 @@ func reportCPGradeSubjects(db *gorm.DB, year string, grade int) *gorm.DB {
 	return db.Model(&KelasMapel{}).Select("mapel_id").Where("kelas_id IN (?)", reportCPGradeClasses(db, year, grade))
 }
 
+func reportCPGradeTeachers(db *gorm.DB, year string, grade int) *gorm.DB {
+	classes := reportCPGradeClasses(db, year, grade)
+	homeroom := db.Model(&Kelas{}).Select("wali_kelas_id").Where("id IN (?)", classes)
+	teaching := db.Model(&PenugasanGuruMapel{}).Select("tutor_id").Where("kelas_id IN (?)", classes)
+	return db.Model(&User{}).Joins("JOIN tutors ON tutors.id = users.tutor_id").
+		Where("users.role = ? AND users.is_active = ? AND (users.tutor_id IN (?) OR users.tutor_id IN (?))", "guru", true, homeroom, teaching)
+}
+
+type reportCPSubjectOwners struct {
+	bySubject map[string]string
+	legacy    string
+}
+
+func (o reportCPSubjectOwners) userID(subject string) string {
+	if len(o.bySubject) == 0 {
+		return o.legacy
+	}
+	return o.bySubject[subject]
+}
+
+func loadReportCPSubjectOwners(db *gorm.DB, year string, grade int) (reportCPSubjectOwners, error) {
+	var rows []ReportCPSubjectAssignment
+	if err := db.Where("tahun_ajaran_id = ? AND jenjang = ?", year, grade).Find(&rows).Error; err != nil {
+		return reportCPSubjectOwners{}, err
+	}
+	owners := reportCPSubjectOwners{bySubject: make(map[string]string, len(rows))}
+	for _, row := range rows {
+		owners.bySubject[row.MapelID] = row.UserID
+	}
+	if len(rows) == 0 {
+		var legacy ReportCPAssignment
+		err := db.Where("tahun_ajaran_id = ? AND jenjang = ?", year, grade).Take(&legacy).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return owners, err
+		}
+		owners.legacy = legacy.UserID
+	}
+	return owners, nil
+}
+
 func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 	role := c.Locals("role")
 	if role != "admin" && role != "guru" {
@@ -52,49 +100,66 @@ func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 		ID   string `json:"id"`
 		Nama string `json:"nama"`
 	}
+	type subjectRow struct {
+		ID          string `json:"id"`
+		NamaMapel   string `json:"namaMapel"`
+		UserID      string `json:"userId"`
+		TeacherName string `json:"teacherName,omitempty"`
+	}
 	type gradeRow struct {
-		Jenjang  int             `json:"jenjang"`
-		UserID   string          `json:"userId"`
-		Subjects []MataPelajaran `json:"subjects,omitempty"`
+		Jenjang  int          `json:"jenjang"`
+		Subjects []subjectRow `json:"subjects"`
+		Teachers []teacher    `json:"teachers,omitempty"`
 	}
 	var year TahunAjaran
-	teachers, grades := []teacher{}, []gradeRow{}
+	grades := []gradeRow{}
 	err := s.db.Where("is_aktif = ?", true).First(&year).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 	if year.ID != "" {
-		assignments := []ReportCPAssignment{}
-		if err = s.db.Where("tahun_ajaran_id = ?", year.ID).Find(&assignments).Error; err != nil {
-			return err
-		}
-		owners := map[int]string{}
-		for _, a := range assignments {
-			owners[a.Jenjang] = a.UserID
+		teacherNames := map[string]string{}
+		if role == "admin" {
+			var teachers []teacher
+			if err = s.db.Table("users").Select("users.id, tutors.nama").Joins("JOIN tutors ON tutors.id = users.tutor_id").Where("users.role = ?", "guru").Scan(&teachers).Error; err != nil {
+				return err
+			}
+			for _, item := range teachers {
+				teacherNames[item.ID] = item.Nama
+			}
 		}
 		var levels []int
 		if err = s.db.Model(&Kelas{}).Where("tahun_ajaran_id = ? AND jenjang > 0", year.ID).Distinct().Order("jenjang").Pluck("jenjang", &levels).Error; err != nil {
 			return err
 		}
 		for _, level := range levels {
-			row := gradeRow{Jenjang: level, UserID: owners[level]}
-			if role == "guru" {
-				if row.UserID != c.Locals("userID") {
+			owners, err := loadReportCPSubjectOwners(s.db, year.ID, level)
+			if err != nil {
+				return err
+			}
+			var subjects []MataPelajaran
+			if err = s.db.Where("id IN (?)", reportCPGradeSubjects(s.db, year.ID, level)).Order("nama_mapel, id").Find(&subjects).Error; err != nil {
+				return err
+			}
+			row := gradeRow{Jenjang: level, Subjects: []subjectRow{}}
+			for _, subject := range subjects {
+				owner := owners.userID(subject.ID)
+				if role == "guru" && owner != c.Locals("userID") {
 					continue
 				}
-				if err = s.db.Where("id IN (?)", reportCPGradeSubjects(s.db, year.ID, level)).Order("nama_mapel, id").Find(&row.Subjects).Error; err != nil {
+				row.Subjects = append(row.Subjects, subjectRow{subject.ID, subject.NamaMapel, owner, teacherNames[owner]})
+			}
+			if role == "admin" {
+				if err = reportCPGradeTeachers(s.db, year.ID, level).Select("users.id, tutors.nama").Order("tutors.nama, users.id").Scan(&row.Teachers).Error; err != nil {
 					return err
 				}
+			} else if len(row.Subjects) == 0 {
+				continue
 			}
 			grades = append(grades, row)
 		}
-		if role == "admin" {
-			if err = s.db.Table("users").Select("users.id, tutors.nama").Joins("JOIN tutors ON tutors.id = users.tutor_id").Where("users.role = ? AND users.is_active = ?", "guru", true).Order("tutors.nama, users.id").Scan(&teachers).Error; err != nil {
-				return err
-			}
-		}
 	}
-	return c.JSON(fiber.Map{"year": year, "isAdmin": role == "admin", "grades": grades, "teachers": teachers})
+	return c.JSON(fiber.Map{"year": year, "isAdmin": role == "admin", "grades": grades})
 }
 
 func (s *Server) reportCPGrade(c *fiber.Ctx) (string, int, error) {
@@ -117,36 +182,63 @@ func (s *Server) reportSetCPAssignment(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	subject := c.Query("mapelId")
 	var in struct {
 		UserID *string `json:"userId"`
 	}
-	if c.BodyParser(&in) != nil || in.UserID == nil {
+	if subject == "" || c.BodyParser(&in) != nil || in.UserID == nil {
 		return fiber.ErrBadRequest
 	}
-	var n int64
-	if err = reportCPGradeClasses(s.db, year, grade).Count(&n).Error; err != nil {
-		return err
-	}
-	if n == 0 {
-		return fiber.NewError(400, "Belum ada rombel untuk jenjang ini")
-	}
-	if *in.UserID != "" {
-		err = s.db.Model(&User{}).Joins("JOIN tutors ON tutors.id = users.tutor_id").Where("users.id = ? AND users.role = ? AND users.is_active = ?", *in.UserID, "guru", true).Count(&n).Error
+	a := ReportCPSubjectAssignment{TahunAjaranID: year, Jenjang: grade, MapelID: subject, UserID: *in.UserID}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockReportCPGrade(tx, year, grade); err != nil {
+			return err
+		}
+		var n int64
+		if err := reportCPGradeSubjects(tx, year, grade).Where("mapel_id = ?", subject).Count(&n).Error; err != nil {
+			return err
+		}
+		if n == 0 {
+			return fiber.NewError(400, "Mapel belum terdaftar pada jenjang ini")
+		}
+		if a.UserID != "" {
+			if err := reportCPGradeTeachers(tx, year, grade).Where("users.id = ?", a.UserID).Count(&n).Error; err != nil {
+				return err
+			}
+			if n != 1 {
+				return fiber.NewError(400, "Pilih guru aktif yang mengajar atau menjadi wali kelas di jenjang ini")
+			}
+		}
+		owners, err := loadReportCPSubjectOwners(tx, year, grade)
 		if err != nil {
 			return err
 		}
-		if n != 1 {
-			return fiber.NewError(400, "Pilih akun guru yang aktif")
+		if owners.legacy != "" {
+			// Retain the existing teacher for every other subject already registered
+			// in the grade. New subjects start unassigned after this transition.
+			var subjects []string
+			if err := reportCPGradeSubjects(tx, year, grade).Where("mapel_id <> ?", subject).Distinct().Pluck("mapel_id", &subjects).Error; err != nil {
+				return err
+			}
+			inherited := make([]ReportCPSubjectAssignment, 0, len(subjects))
+			for _, id := range subjects {
+				inherited = append(inherited, ReportCPSubjectAssignment{TahunAjaranID: year, Jenjang: grade, MapelID: id, UserID: owners.legacy})
+			}
+			if len(inherited) > 0 {
+				if err := tx.Create(&inherited).Error; err != nil {
+					return err
+				}
+			}
 		}
-	}
-	a := ReportCPAssignment{TahunAjaranID: year, Jenjang: grade, UserID: *in.UserID}
-	if err = s.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "tahun_ajaran_id"}, {Name: "jenjang"}},
-		DoUpdates: clause.AssignmentColumns([]string{"user_id", "updated_at"}),
-	}).Create(&a).Error; err != nil {
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "tahun_ajaran_id"}, {Name: "jenjang"}, {Name: "mapel_id"}},
+			DoUpdates: clause.AssignmentColumns([]string{"user_id", "updated_at"}),
+		}).Create(&a).Error
+	})
+	if err != nil {
 		return err
 	}
-	s.reportAudit(c, "penugasan_cp", fmt.Sprintf("%s/%d/%s", year, grade, a.UserID))
+	s.reportAudit(c, "penugasan_cp", fmt.Sprintf("%s/%d/%s/%s", year, grade, a.MapelID, a.UserID))
 	return c.JSON(fiber.Map{"userId": a.UserID})
 }
 
@@ -175,13 +267,14 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 	if !reportSemester(semester) || subject == "" {
 		return fiber.ErrBadRequest
 	}
-	var n int64
-	if err = s.db.Model(&ReportCPAssignment{}).Where("tahun_ajaran_id = ? AND jenjang = ? AND user_id = ?", year, grade, c.Locals("userID")).Count(&n).Error; err != nil {
+	owners, err := loadReportCPSubjectOwners(s.db, year, grade)
+	if err != nil {
 		return err
 	}
-	if n != 1 {
+	if owner := owners.userID(subject); owner == "" || owner != c.Locals("userID") {
 		return fiber.ErrForbidden
 	}
+	var n int64
 	if err = reportCPGradeSubjects(s.db, year, grade).Where("mapel_id = ?", subject).Count(&n).Error; err != nil {
 		return err
 	}
@@ -211,12 +304,15 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 		return fiber.NewError(400, "Isi 1–100 CP")
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Lock this assignment through commit so reassignment and CP edits are ordered.
-		lock := tx.Model(&ReportCPAssignment{}).Where("tahun_ajaran_id = ? AND jenjang = ? AND user_id = ?", year, grade, c.Locals("userID")).UpdateColumn("updated_at", gorm.Expr("updated_at"))
-		if lock.Error != nil {
-			return lock.Error
+		// Recheck ownership under the same lock used for reassignment.
+		if err := lockReportCPGrade(tx, year, grade); err != nil {
+			return err
 		}
-		if lock.RowsAffected != 1 {
+		owners, err := loadReportCPSubjectOwners(tx, year, grade)
+		if err != nil {
+			return err
+		}
+		if owner := owners.userID(subject); owner == "" || owner != c.Locals("userID") {
 			return fiber.ErrForbidden
 		}
 		template, old, e := loadReportCPTemplate(tx, year, grade, semester, subject)
@@ -331,8 +427,13 @@ type reportCPGrid struct {
 	Source string
 }
 
-func lockReportCPAssignment(db *gorm.DB, k Kelas) error {
-	return db.Model(&ReportCPAssignment{}).Where("tahun_ajaran_id = ? AND jenjang = ?", k.TahunAjaranID, k.Jenjang).UpdateColumn("updated_at", gorm.Expr("updated_at")).Error
+func lockReportCPGrade(db *gorm.DB, year string, grade int) error {
+	// A stable grade row orders assignment, template, and score writes, even for
+	// a grade that has never been assigned. Preserve the legacy owner and dates.
+	return db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "tahun_ajaran_id"}, {Name: "jenjang"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{"updated_at": gorm.Expr("report_cp_assignments.updated_at")}),
+	}).Create(&ReportCPAssignment{TahunAjaranID: year, Jenjang: grade}).Error
 }
 
 func reportEffectiveCPs(db *gorm.DB, k Kelas, p ReportPeriod, subject string) (reportCPGrid, error) {

@@ -139,7 +139,7 @@ type ReportDocument struct {
 }
 
 func reportModels() []interface{} {
-	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPTemplate{}}
+	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}}
 }
 func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
@@ -601,7 +601,7 @@ func (s *Server) reportSaveGrid(c *fiber.Ctx) error {
 		validStudents[pd.ID] = true
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if e := lockReportCPAssignment(tx, k); e != nil {
+		if e := lockReportCPGrade(tx, k.TahunAjaranID, k.Jenjang); e != nil {
 			return e
 		}
 		if e := reportLock(tx, &p, in.Revision); e != nil {
