@@ -33,7 +33,7 @@ test('isian aman, pemeriksaan terbaru, kunci periode jelas, dan panduan wajib', 
   const studentB = grid.students.find((s: { nama: string }) => s.nama === 'Siswa B')
   const nav = page.getByRole('navigation', { name: 'Menu aplikasi', exact: true })
   async function chooseNilai() {
-    await nav.getByRole('link', { name: 'Modul Nilai', exact: true }).click()
+    await nav.getByRole('link', { name: 'Input Nilai Rapor', exact: true }).click()
     await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 R' })
     await page.getByLabel('Mata pelajaran rapor').selectOption({ label: 'Bahasa Indonesia' })
   }

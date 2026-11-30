@@ -15,7 +15,7 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   await page.getByRole('button', { name: 'Masuk', exact: true }).click()
   const { accessToken } = await (await loginResponse).json()
   await expect(page).toHaveURL(/dashboard/)
-  await page.getByRole('navigation', { name: 'Menu aplikasi', exact: true }).getByRole('link', { name: 'Modul Nilai', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Menu aplikasi', exact: true }).getByRole('link', { name: 'Input Nilai Rapor', exact: true }).click()
   async function selectClass() {
     await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 R' })
     await page.getByLabel('Mata pelajaran rapor').selectOption({ label: 'Bahasa Indonesia' })

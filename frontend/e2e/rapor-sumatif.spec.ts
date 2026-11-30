@@ -216,7 +216,12 @@ test('penugasan CP jenjang sampai rapor terbit dan PDF kelas', async ({ page, br
   await expect(page.getByRole('button', { name: 'Terbitkan untuk orang tua', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: 'Terbitkan untuk orang tua', exact: true }).click()
   await expect(page.getByText('Terbit · tersedia untuk orang tua', { exact: true })).toBeVisible()
+  const printing = page.waitForResponse(r => r.url().includes('/rapor-sumatif/print?'))
   await page.getByRole('button', { name: 'Cetak rapor', exact: true }).click()
+  const pdf = await printing
+  expect(pdf.status()).toBe(200)
+  expect(pdf.headers()['content-disposition']).toContain('filename=rapor-rapor.pdf')
+  if (process.env.E2E_REPORT_OUTPUT) await (await import('node:fs/promises')).writeFile(process.env.E2E_REPORT_OUTPUT + '/sample-final-rapor.pdf', await pdf.body())
   await expect(page.getByRole('dialog', { name: 'Pratinjau cetak rapor' })).toBeVisible()
   await expect(page.getByTitle('PDF rapor')).toHaveAttribute('src', /^blob:/)
   await page.getByRole('button', { name: 'Tutup', exact: true }).click()
@@ -245,7 +250,7 @@ test('tutor menyusun CP mapel penugasannya dan tidak dapat menerbitkan rapor', a
   await page.getByLabel('Siswa B CP 1', { exact: true }).fill('88')
   await page.getByRole('button', { name: 'Simpan nilai', exact: true }).click()
   await expect(page.getByLabel('Siswa B CP 1', { exact: true })).toHaveValue('88')
-  await expect(page.getByText('Nilai yang tersimpan sudah tersedia untuk wali kelas.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Wali kelas sudah bisa melihat nilai tersimpan.')).toBeVisible()
   for (const label of ['Pemeriksaan & cetak', 'Leger', 'Pengaturan', 'Edit CP', 'Tambah CP 3']) {
     await expect(page.getByRole('button', { name: label, exact: true })).toHaveCount(0)
   }

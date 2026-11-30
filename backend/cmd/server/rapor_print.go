@@ -552,6 +552,12 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.SetXY(175, 285)
 		p.CellFormat(25, 4, fmt.Sprintf("Halaman | %d", page), "", 0, "R", false, 0, "")
 	}
+	if d.printDraft {
+		p.SetFont("Report", "B", 11)
+		p.SetTextColor(153, 27, 27)
+		p.SetXY(10, 6)
+		p.CellFormat(190, 6, "DRAF - BELUM FINAL", "", 0, "C", false, 0, "")
+	}
 }
 func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind string) error {
 	p := reportPDF()
@@ -559,7 +565,9 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind string) error {
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {
 		return err
 	}
+	hasDraft := false
 	for _, d := range docs {
+		hasDraft = hasDraft || d.printDraft
 		if kind == "cover" || kind == "lengkap" {
 			reportRenderTemplate(p, templates[1], d, 1, 45, 0)
 		}
@@ -604,7 +612,11 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind string) error {
 		return p.Error()
 	}
 	c.Set("Content-Type", "application/pdf")
-	c.Set("Content-Disposition", "inline; filename=rapor-"+kind+".pdf")
+	filename := "rapor-" + kind + ".pdf"
+	if hasDraft {
+		filename = "draf-" + filename
+	}
+	c.Set("Content-Disposition", "inline; filename="+filename)
 	return p.Output(c.Response().BodyWriter())
 }
 func (s *Server) reportPrint(c *fiber.Ctx) error {
@@ -646,10 +658,11 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		if c.Query("studentId") != "" && pd.ID != c.Query("studentId") {
 			continue
 		}
-		d, _, e := s.buildReport(s.db, k, p, pd.ID)
+		d, record, e := s.buildReport(s.db, k, p, pd.ID)
 		if e != nil {
 			return e
 		}
+		d.printDraft = record.Status != "final" && record.Status != "published"
 		docs = append(docs, d)
 	}
 	if len(docs) == 0 {

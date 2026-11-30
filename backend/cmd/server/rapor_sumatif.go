@@ -32,7 +32,7 @@ type ReportCP struct {
 	MapelID    string `gorm:"index" json:"mapelId"`
 	Label      string `json:"label"`
 	Urutan     int    `json:"urutan"`
-	SharedCPID string `gorm:"index" json:"-"`
+	SharedCPID string `gorm:"index" json:"sharedCpId,omitempty"`
 }
 type ReportScore struct {
 	Base
@@ -119,12 +119,14 @@ type ReportDetails struct {
 }
 type ReportSubject struct {
 	ReportSubjectConfig
-	Score    *float64 `json:"score"`
-	Strength string   `json:"strength"`
-	Growth   string   `json:"growth"`
-	Stale    bool     `json:"stale"`
-	Complete bool     `json:"complete"`
-	Number   int      `json:"number"`
+	Score         *float64 `json:"score"`
+	Strength      string   `json:"strength"`
+	Growth        string   `json:"growth"`
+	Stale         bool     `json:"stale"`
+	Complete      bool     `json:"complete"`
+	Number        int      `json:"number"`
+	CPCount       int      `json:"cpCount,omitempty"`
+	FilledCPCount int      `json:"filledCpCount,omitempty"`
 }
 type ReportDocument struct {
 	Student          PesertaDidik     `json:"student"`
@@ -136,6 +138,7 @@ type ReportDocument struct {
 	Attendance       ReportAttendance `json:"attendance"`
 	AttendanceSource string           `json:"attendanceSource,omitempty"`
 	Issues           []string         `json:"issues"`
+	printDraft       bool
 }
 
 func reportModels() []interface{} {
@@ -500,6 +503,7 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 	}
 	scores := []ReportScore{}
 	narratives := []ReportNarrative{}
+	lockedStudentIDs := []string{}
 	if p.ID != "" {
 		if ids := reportCPIDs(grid.CPs); len(ids) > 0 {
 			if err = s.db.Where("cp_id IN ?", ids).Find(&scores).Error; err != nil {
@@ -513,10 +517,14 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 		// ReportNarrative. Display their frozen text, never regenerate it using
 		// today's rules. This modifies only the response, not stored data.
 		frozen := []ReportRecord{}
-		if err = s.db.Where("period_id = ? AND status IN ? AND snapshot <> ?", p.ID, []string{"final", "published"}, "").Find(&frozen).Error; err != nil {
+		if err = s.db.Where("period_id = ? AND status IN ?", p.ID, []string{"final", "published"}).Find(&frozen).Error; err != nil {
 			return err
 		}
 		for _, record := range frozen {
+			lockedStudentIDs = append(lockedStudentIDs, record.StudentID)
+			if record.Snapshot == "" {
+				continue
+			}
 			var document ReportDocument
 			if err = json.Unmarshal([]byte(record.Snapshot), &document); err != nil {
 				return err
@@ -548,7 +556,23 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "scores": scores, "narratives": narratives, "students": roster})
+	var cpTeacher string
+	if grid.Source == "pending" {
+		owners, err := loadReportCPSubjectOwners(s.db, k.TahunAjaranID, k.Jenjang)
+		if err != nil {
+			return err
+		}
+		if owner := owners.userID(mp); owner != "" {
+			var names []string
+			if err = reportCPGradeTeachers(s.db, k.TahunAjaranID, k.Jenjang).Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error; err != nil {
+				return err
+			}
+			if len(names) > 0 {
+				cpTeacher = names[0]
+			}
+		}
+	}
+	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs})
 }
 
 // Sumatif grades can be managed by the homeroom tutor for any subject in that class.
@@ -811,7 +835,13 @@ func (s *Server) buildReport(db *gorm.DB, k Kelas, p ReportPeriod, studentID str
 			b = narrative.Growth
 			stale = narrative.ReviewedRevision < 0
 		}
-		item := ReportSubject{ReportSubjectConfig: mp, Score: value, Strength: a, Growth: b, Stale: stale, Complete: complete, Number: len(d.Subjects) + 1}
+		filled := 0
+		for _, score := range scores {
+			if score.Value != nil {
+				filled++
+			}
+		}
+		item := ReportSubject{ReportSubjectConfig: mp, Score: value, Strength: a, Growth: b, Stale: stale, Complete: complete, Number: len(d.Subjects) + 1, CPCount: len(grid.CPs), FilledCPCount: filled}
 		d.Subjects = append(d.Subjects, item)
 		if !complete {
 			d.Issues = append(d.Issues, mp.Name+": nilai CP belum lengkap")

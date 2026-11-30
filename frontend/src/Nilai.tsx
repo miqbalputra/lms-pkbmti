@@ -84,7 +84,15 @@ const SEMESTER = ['Ganjil', 'Genap']
 export function Nilai({ token, readOnly }: { token: string; readOnly: boolean }) {
  const [legacy, setLegacy] = useState(false)
  const leave = useGuardedNavigation()
- return <div className="space-y-4"><Button variant="outline" onClick={() => leave(() => setLegacy(!legacy))}>{legacy ? 'Kembali ke nilai sumatif CP' : 'Buka nilai tema / arsip alur lama'}</Button>{legacy ? <LegacyNilai token={token} readOnly /> : <RaporSumatifView token={token} readOnly={readOnly} nilaiOnly />}</div>
+ return <div className="space-y-4">
+   {legacy ? <>
+     <Button variant="outline" onClick={() => leave(() => setLegacy(false))}>Kembali ke nilai sumatif CP</Button>
+     <LegacyNilai token={token} readOnly />
+   </> : <>
+     <RaporSumatifView token={token} readOnly={readOnly} nilaiOnly />
+     <Button variant="outline" onClick={() => leave(() => setLegacy(true))}>Buka nilai tema / arsip alur lama</Button>
+   </>}
+ </div>
 }
 
 function LegacyNilai({ token, readOnly }: { token: string; readOnly: boolean }) {

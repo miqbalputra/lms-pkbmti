@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Save } from 'lucide-react'
 import { toast } from 'sonner'
+import { Link } from 'react-router-dom'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
@@ -110,7 +111,8 @@ export function NilaiKompetensiView({ token, user, readOnly }: { token: string; 
     <div className="space-y-4">
       <PageToolbar
         title="Nilai Kompetensi"
-        description="Matriks nilai kompetensi per peserta didik & semester. Kompetensi ditentukan dari penugasan rombel (menu Kompetensi)."
+        description="Catat hasil penilaian kompetensi yang ditugaskan ke rombel. Untuk mengisi nilai yang masuk ke rapor semester, buka Input Nilai Rapor."
+        actions={<Button asChild variant="outline"><Link to="/nilai">Buka Input Nilai Rapor</Link></Button>}
       />
 
       <Card className="rounded-2xl border border-border bg-card p-4 shadow-2xs">

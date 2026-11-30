@@ -104,6 +104,21 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 					t.Fatal("grid regenerated a frozen description")
 				}
 			}
+			for _, print := range []struct{ query, filename string }{
+				{"&studentId=" + students[1].ID, "rapor-lengkap.pdf"},
+				{"&studentId=" + students[1].ID + "&version=1", "rapor-lengkap.pdf"},
+				{"&studentId=" + students[0].ID, "draf-rapor-lengkap.pdf"},
+				{"", "draf-rapor-lengkap.pdf"},
+			} {
+				res, err := makeRequest(app, "GET", "/api/rapor-sumatif/print"+qs+"&kind=lengkap"+print.query, token, nil, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != 200 || res.Header.Get("Content-Disposition") != "inline; filename="+print.filename {
+					t.Fatalf("print %q returned %d and %q", print.query, res.StatusCode, res.Header.Get("Content-Disposition"))
+				}
+			}
 			if after := stored(); after != before {
 				t.Fatal("reading with new rules rewrote historical CPs, scores, descriptions, records, or revision snapshots")
 			}

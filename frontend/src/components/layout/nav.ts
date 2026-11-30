@@ -86,13 +86,13 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     groupLabel: 'PENILAIAN & RAPOR',
     items: [
-      { id: 'nilai', label: 'Modul Nilai', icon: ClipboardList, roles: ['admin', 'kepala_sekolah', 'guru'] },
+      { id: 'nilai', label: 'Input Nilai Rapor', icon: ClipboardList, roles: ['admin', 'kepala_sekolah', 'guru'] },
+      { id: 'rapor', label: 'Rapor', icon: BookOpen, roles: ['admin', 'kepala_sekolah', 'guru'] },
       { id: 'sumber-nilai', label: 'Sumber Nilai & Bobot', icon: ClipboardList, roles: ['admin', 'kepala_sekolah'] },
       { id: 'pengaturan-nilai', label: 'Pengaturan Nilai', icon: Award, roles: ['admin'] },
       { id: 'perilaku', label: 'Catatan Perilaku', icon: ClipboardList, roles: ['admin', 'kepala_sekolah', 'guru'] },
       { id: 'kompetensi', label: 'Kompetensi', icon: ClipboardList, roles: ['guru'] },
       { id: 'nilai-kompetensi', label: 'Nilai Kompetensi', icon: ClipboardCheck, roles: ['admin', 'kepala_sekolah', 'guru'] },
-      { id: 'rapor', label: 'Rapor', icon: BookOpen, roles: ['admin', 'kepala_sekolah', 'guru'] },
     ],
   },
   {
