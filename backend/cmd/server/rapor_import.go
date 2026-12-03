@@ -295,6 +295,9 @@ func (s *Server) reportImportConfirm(c *fiber.Ctx) error {
 		if e := reportLock(tx, &p, in.Revision); e != nil {
 			return e
 		}
+		if p.CPExcelLock != "" && p.CPExcelLock != reportExcelUnlocked {
+			return fiber.NewError(409, "Buka kunci CP kelas sebelum mengimpor workbook historis")
+		}
 		if e := reportUnlocked(tx, p.ID, ""); e != nil {
 			return e
 		}

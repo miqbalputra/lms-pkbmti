@@ -23,8 +23,9 @@ type ReportScope struct {
 type ReportPeriod struct {
 	Base
 	ReportScope
-	Revision int    `json:"revision"`
-	Config   string `gorm:"type:text" json:"-"`
+	Revision    int    `json:"revision"`
+	Config      string `gorm:"type:text" json:"-"`
+	CPExcelLock string `gorm:"not null;default:''" json:"-"`
 }
 type ReportCP struct {
 	Base
@@ -153,6 +154,9 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Put("/rapor-sumatif/attendance-mode", s.reportSaveAttendanceMode)
 	api.Get("/rapor-sumatif/grid", s.reportGrid)
 	api.Put("/rapor-sumatif/grid", s.reportSaveGrid)
+	api.Put("/rapor-sumatif/excel-lock", s.reportSetExcelLock)
+	api.Get("/rapor-sumatif/excel-template", s.reportDownloadExcel)
+	api.Post("/rapor-sumatif/excel-upload", s.reportUploadExcel)
 	api.Get("/rapor-sumatif/cp-assignments", s.reportListCPAssignments)
 	api.Put("/rapor-sumatif/cp-assignments/:jenjang", s.reportSetCPAssignment)
 	api.Get("/rapor-sumatif/cp-templates/:jenjang", s.reportCPTemplate)
@@ -417,7 +421,12 @@ func (s *Server) reportPeriod(c *fiber.Ctx) error {
 			canViewGrid = append(canViewGrid, mapelID)
 		}
 	}
-	return c.JSON(fiber.Map{"period": p, "config": cfg, "students": roster, "records": records, "class": k, "canManage": canManage, "canInput": canInput, "canViewGrid": canViewGrid, "isAdmin": c.Locals("role") == "admin", "promotionRules": reportPromotionRules(k.Jenjang), "semesterArchived": semester.IsArchived, "configLocked": configLocked})
+	grids, err := reportCPGrids(s.db, k, p, cfg.Subjects)
+	if err != nil {
+		return err
+	}
+	excel, _ := reportExcelLockState(p, cfg.Subjects, grids)
+	return c.JSON(fiber.Map{"period": p, "config": cfg, "students": roster, "records": records, "class": k, "canManage": canManage, "canInput": canInput, "canViewGrid": canViewGrid, "isAdmin": c.Locals("role") == "admin", "promotionRules": reportPromotionRules(k.Jenjang), "semesterArchived": semester.IsArchived, "configLocked": configLocked, "excel": excel})
 }
 func (s *Server) reportSaveConfig(c *fiber.Ctx) error {
 	k, p, err := s.reportScope(c, true)
@@ -600,6 +609,22 @@ type reportGridInput struct {
 	Narratives []ReportNarrative `json:"narratives"`
 }
 
+func reportStoreScore(tx *gorm.DB, cp *ReportCP, old ReportScore, studentID string, value *float64) error {
+	if cp.ID == cp.SharedCPID {
+		// Scores for a shared definition always belong to a class-local CP.
+		cp.ID = ""
+		if err := tx.Create(cp).Error; err != nil {
+			return err
+		}
+	}
+	old.CPID, old.StudentID, old.Value = cp.ID, studentID, value
+	if err := tx.Save(&old).Error; err != nil {
+		return err
+	}
+	return tx.Model(&ReportNarrative{}).Where("period_id = ? AND mapel_id = ? AND student_id = ?", cp.PeriodID, cp.MapelID, studentID).
+		Update("reviewed_revision", -1).Error
+}
+
 func (s *Server) reportSaveGrid(c *fiber.Ctx) error {
 	k, p, err := s.reportScope(c, true)
 	if err != nil {
@@ -668,21 +693,7 @@ func (s *Server) reportSaveGrid(c *fiber.Ctx) error {
 			if e := reportUnlocked(tx, p.ID, v.StudentID); e != nil {
 				return e
 			}
-			if cp.ID == cp.SharedCPID {
-				// Give the template a class-local score key on first use. A student
-				// may have a score in more than one class during the same semester.
-				cp.ID = ""
-				if e := tx.Create(cp).Error; e != nil {
-					return e
-				}
-			}
-			oldScore.CPID = cp.ID
-			oldScore.StudentID = v.StudentID
-			oldScore.Value = v.Value
-			if e := tx.Save(&oldScore).Error; e != nil {
-				return e
-			}
-			if e := tx.Model(&ReportNarrative{}).Where("period_id = ? AND mapel_id = ? AND student_id = ?", p.ID, mp, v.StudentID).Update("reviewed_revision", -1).Error; e != nil {
+			if e := reportStoreScore(tx, cp, oldScore, v.StudentID, v.Value); e != nil {
 				return e
 			}
 		}
@@ -810,11 +821,18 @@ func (s *Server) buildReport(db *gorm.DB, k Kelas, p ReportPeriod, studentID str
 	if len(d.Config.Subjects) == 0 {
 		d.Issues = append(d.Issues, "Belum ada mapel kelas")
 	}
-	for _, mp := range d.Config.Subjects {
-		grid, e := reportEffectiveCPs(db, k, p, mp.MapelID)
-		if e != nil {
-			return d, rec, e
+	grids, err := reportCPGrids(db, k, p, d.Config.Subjects)
+	if err != nil {
+		return d, rec, err
+	}
+	if p.CPExcelLock != "" {
+		state, _ := reportExcelLockState(p, d.Config.Subjects, grids)
+		if !state.Locked {
+			d.Issues = append(d.Issues, reportExcelLockIssue)
 		}
+	}
+	for _, mp := range d.Config.Subjects {
+		grid := grids[mp.MapelID]
 		scores := []ReportScore{}
 		var narrative ReportNarrative
 		if p.ID != "" {

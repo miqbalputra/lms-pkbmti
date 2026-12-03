@@ -5,7 +5,7 @@ import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select } from '../components/ui/select'
-import { request, type ApiError } from '../lib/api'
+import { downloadFile, request, type ApiError } from '../lib/api'
 import { advanceGridDraft, applySavedGrid, displayGrid, gridEditText, prepareGridSave, recordNarrativeEdit, recordScoreEdits, type ReportGridConflict, type ReportGridDraft, type ReportGridNarrative, type ReportGridScore, type ReportScoreGrid } from '../lib/report-grid-draft'
 import { automaticReportNarrative } from '../lib/report-narrative'
 import { useReportAutosave } from '../lib/useReportAutosave'
@@ -13,6 +13,7 @@ import { ReportAttendancePanel, type ReportAttendanceActions } from '../componen
 import { ReportGradeCPPanel, maxReportCPs, type ReportCPAssignments, type ReportGradeCPActions, type ReportGradeCPEntry } from '../components/ReportGradeCPPanel'
 import { useUnsavedChanges } from '../context/useUnsavedChanges'
 import { ReportWorkflowGuide } from '../components/ReportWorkflowGuide'
+import { ReportExcelPanel, type ReportExcelState } from '../components/ReportExcelPanel'
 import { useNavigate } from 'react-router-dom'
 
 type Student = { id: string; nama: string; nis: string; nisn: string }
@@ -20,7 +21,7 @@ type ClassRow = { id: string; jenjang: number; namaRombel: string; tahunAjaranId
 type Subject = { mapelId: string; name: string; group: string }
 type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string }
 type Period = { id: string; revision: number }
-type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; isAdmin: boolean }
+type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; isAdmin: boolean; excel?: ReportExcelState }
 type PromotionRules = { completion: boolean; nextClass: string; validGrade: boolean }
 type Details = { note: string; promotion: string; nextClass: string; extras: { name: string; description: string }[]; identity?: Record<string, string> }
 type DocumentSubject = Subject & { score: number | null; strength: string; growth: string; stale: boolean; complete: boolean; cpCount?: number; filledCpCount?: number }
@@ -92,6 +93,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const [saveError, setSaveError] = useState('')
   const [semesterArchived, setSemesterArchived] = useState(false)
   const [periodConfigLocked, setPeriodConfigLocked] = useState(false)
+  const [excel, setExcel] = useState<ReportExcelState>()
   const [docLoading, setDocLoading] = useState(false)
   const [docError, setDocError] = useState('')
   const [gridLoading, setGridLoading] = useState(false)
@@ -222,6 +224,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
 
   function applyPeriod(data: PeriodState) {
     setPeriod(data.period); setConfig(data.config); setStudents(data.students); setRecords(data.records)
+    setExcel(data.excel)
     setPromotionRules(data.promotionRules)
     setSemesterArchived(!!data.semesterArchived); setPeriodConfigLocked(!!data.configLocked)
     setCanManage(data.canManage); setCanInput(data.canInput); setIsAdmin(data.isAdmin)
@@ -306,7 +309,14 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setSaveError('')
-    try { await action() } catch (e) { const message = e instanceof Error ? e.message : 'Permintaan gagal'; setSaveError(message); toast.error(message) } finally { setBusy(false) }
+    try {
+      await action()
+      return true
+    } catch (e) {
+      const message = e instanceof Error ? e.message : 'Permintaan gagal'
+      setSaveError(message); toast.error(message)
+      return false
+    } finally { setBusy(false) }
   }
   function changeFilter(action: () => void) {
     leave(() => { setDirty(false); setSaved(false); action() })
@@ -326,6 +336,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
       setSaved(false)
       setTab('nilai')
       setFocusTarget(config ? 'report-cp' : 'report-scope')
+      if (config) void refreshPeriod().catch(() => undefined)
     })
   }
   function goTo(nextTab: string, target: string) {
@@ -339,6 +350,10 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     else leave(show)
   }
   function openIssue(issue: string) {
+    if (issue.startsWith('Admin perlu mengunci ulang CP')) {
+      goTo('nilai', 'report-excel')
+      return
+    }
     if (issue === 'Belum ada mapel kelas') {
       if (isAdmin) leave(() => navigate('/kelas-mapel'))
       else toast.info('Minta admin menetapkan mata pelajaran untuk kelas ini melalui menu Mapel Kelas.')
@@ -545,6 +560,57 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     setImportData(data); setImportStudents(Object.fromEntries(data.preview.students.map((s: ImportStudent) => [s.row, s.studentId]))); setImportSubjects(Object.fromEntries(data.preview.subjects.map((s: ImportSubject) => [s.sheet, s.mapelId])))
   }
 
+  function setExcelLock(locked: boolean) {
+    return run(async () => {
+      try {
+        const next: Period = await request('/rapor-sumatif/excel-lock?' + qs, token, 'PUT', { locked, revision: period.revision })
+        setPeriod(next)
+      } catch (error) {
+        if ((error as ApiError).status === 409) await refreshPeriod().catch(() => undefined)
+        throw error
+      }
+      invalidateReport()
+      await refreshPeriod().catch(() => undefined)
+      toast.success(locked ? 'CP semua mapel dikunci' : 'Kunci CP dibuka')
+    })
+  }
+
+  function downloadExcelTemplate() {
+    return run(async () => {
+      try {
+        await downloadFile('/rapor-sumatif/excel-template?' + qs + '&mapelId=' + encodeURIComponent(mapelId), token, 'template-nilai-rapor.xlsx')
+      } catch (error) {
+        await refreshPeriod().catch(() => undefined)
+        throw error
+      }
+    })
+  }
+
+  function checkExcelStatus() {
+    return run(async () => {
+      await refreshPeriod()
+      if (mapelId) await loadGrid()
+    })
+  }
+
+  function uploadExcelTemplate(file: File) {
+    return run(async () => {
+      const body = new FormData()
+      body.append('file', file)
+      const path = '/rapor-sumatif/excel-upload?' + qs + '&mapelId=' + encodeURIComponent(mapelId)
+      const response = await fetch(base + path, { method: 'POST', credentials: 'include', headers: { Authorization: 'Bearer ' + token }, body })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) {
+        if (response.status === 409) await refreshPeriod().catch(() => undefined)
+        throw new Error(result.error || result.message || 'Template Excel gagal diunggah')
+      }
+      invalidateReport()
+      await refreshPeriod().catch(() => undefined)
+      await loadGrid().catch(() => undefined)
+      toast.success(result.saved ? `${result.saved} nilai dari Excel tersimpan.` : 'Tidak ada perubahan nilai dari template.')
+    })
+  }
+
   async function updateReportStatus(status: string) {
     let reason = ''
     if (status === 'draft' && locked(studentId)) {
@@ -618,7 +684,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 id="report-cp-list-title" className="font-semibold">Capaian Pembelajaran (CP)</h3>
               <div className="flex flex-wrap gap-2">
-                {canDraftGradeCP && cpSource !== 'legacy' && <>
+                {canDraftGradeCP && cpSource !== 'legacy' && !excel?.hasLock && <>
                   {cps.length > 0 && <Button size="sm" variant="outline" disabled={busy} onClick={() => openCP('edit')}>Edit CP</Button>}
                   {cps.length < maxReportCPs && <Button size="sm" disabled={busy} onClick={() => openCP('add')}>Tambah CP {cps.length + 1}</Button>}
                 </>}
@@ -641,6 +707,10 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
             {canUseAI && canWrite && !isArchived && !gridLoading && !gridError && <Button variant="outline" disabled={busy || dirty || scores.every(score => score.value === null)} onClick={() => void run(suggestClass)}>Bantu AI satu kelas</Button>}
           </>}
         </Card>
+        {excel && <ReportExcelPanel key={qs + '&' + mapelId} state={excel} isAdmin={isAdmin} readOnly={readOnly} archived={isArchived}
+          canWrite={canWrite} subject={config.subjects.find(subject => subject.mapelId === mapelId)?.name} disabled={busy || hasChanges}
+          onLock={setExcelLock} onCheck={checkExcelStatus}
+          onDownload={downloadExcelTemplate} onUpload={uploadExcelTemplate} />}
         {mapelId && cps.length > 0 && <Card id="report-scores" tabIndex={-1} className="overflow-auto p-3"><p className="mb-3 text-sm text-muted-foreground">Nilai CP <strong className="text-primary">Wajib sebelum finalisasi</strong>. Kolom kosong dapat disimpan sebagai draf; isi 0 hanya jika nilainya memang nol.</p><table className="w-full text-sm"><thead><tr><th className="min-w-44 p-2 text-left">Peserta didik</th>{cps.map((cp, i) => <th key={cp.id || i} className="min-w-24 p-2">CP {i + 1}</th>)}<th className="p-2">Nilai rapor</th><th className="min-w-80 p-2">Deskripsi akhir</th></tr></thead><tbody>{scoreStudents.map((student, ri) => {
           const values = cps.map(cp => scoreValue(student.id, cp.id)).filter((v): v is number => v !== null)
           const savedNarrative = narratives.find(n => n.studentId === student.id)

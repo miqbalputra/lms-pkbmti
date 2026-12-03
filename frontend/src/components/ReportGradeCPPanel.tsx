@@ -17,7 +17,7 @@ export type ReportCPAssignments = {
   grades: Grade[]
 }
 type Definition = { id: string; label: string }
-type Template = { revision: number; cps: Definition[]; archived: boolean }
+type Template = { revision: number; cps: Definition[]; archived: boolean; lockedClasses?: string[] }
 export type ReportGradeCPActions = { save: () => Promise<void>; discard: () => Promise<void> }
 export type ReportGradeCPEntry = 'edit' | 'add' | 'other-subject'
 export const maxReportCPs = 100
@@ -68,7 +68,8 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
   const missingDescriptions = !cps.length || cps.some(cp => !cp.label.trim())
   const removesSavedCP = !!template?.cps.some(saved => !cps.some(cp => cp.id === saved.id))
   const assignmentDirty = !!metadata?.isAdmin && !!selectedSubject && teacher !== selectedSubject.userId
-  const canAutosaveTemplate = templateDirty && !template?.archived && !missingDescriptions && !removesSavedCP
+  const cpLocked = !!template?.lockedClasses?.length
+  const canAutosaveTemplate = templateDirty && !template?.archived && !cpLocked && !missingDescriptions && !removesSavedCP
   useReportAutosave(!busy && !error && (assignmentDirty || canAutosaveTemplate), metadata?.isAdmin ? teacher : cps, () => save(true))
 
   useEffect(() => {
@@ -245,12 +246,13 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
         <p className="mt-1 text-sm text-muted-foreground">Kelas {grade} · Semester {semester}. Daftar CP dipakai bersama oleh rombel satu jenjang. Rombel dengan daftar CP lama yang berbeda tetap memakai daftar lamanya.</p>
       </div>
       {template.archived && <p role="status" className="text-sm text-muted-foreground">Semester diarsipkan. Daftar CP hanya dapat dilihat.</p>}
+      {cpLocked && <p role="status" className="rounded-lg bg-muted/40 p-3 text-sm">CP dikunci untuk {template.lockedClasses?.join(', ')}. Minta admin membuka kunci sebelum memperbarui CP.</p>}
       {cps.length === 0 && <p className="text-sm text-muted-foreground">Belum ada CP untuk mata pelajaran ini.</p>}
       {cps.map((cp, index) => <div key={index} className="flex items-end gap-2">
-        <div className="min-w-0 flex-1"><Label htmlFor={`report-grade-label-${index}`}>CP {index + 1}</Label><Input ref={index === focusCP ? cpInput : undefined} id={`report-grade-label-${index}`} maxLength={500} placeholder="Tulis deskripsi capaian pembelajaran" value={cp.label} disabled={template.archived} onChange={e => editCPs(latestCPs.current.map((row, i) => i === index ? { ...row, label: lowercaseCPStart(e.target.value.trimStart()) } : row))} /></div>
-        {!template.archived && <Button variant="ghost" disabled={busy} aria-label={`Hapus CP ${index + 1}`} onClick={() => editCPs(cps.filter((_, i) => i !== index))}>Hapus</Button>}
+        <div className="min-w-0 flex-1"><Label htmlFor={`report-grade-label-${index}`}>CP {index + 1}</Label><Input ref={index === focusCP ? cpInput : undefined} id={`report-grade-label-${index}`} maxLength={500} placeholder="Tulis deskripsi capaian pembelajaran" value={cp.label} disabled={template.archived || cpLocked} onChange={e => editCPs(latestCPs.current.map((row, i) => i === index ? { ...row, label: lowercaseCPStart(e.target.value.trimStart()) } : row))} /></div>
+        {!template.archived && !cpLocked && <Button variant="ghost" disabled={busy} aria-label={`Hapus CP ${index + 1}`} onClick={() => editCPs(cps.filter((_, i) => i !== index))}>Hapus</Button>}
       </div>)}
-      {!template.archived && <>
+      {!template.archived && !cpLocked && <>
         <div className="flex flex-wrap gap-2">
           {cps.length < maxReportCPs && <Button variant="outline" disabled={busy} onClick={addCP}>Tambah CP {cps.length + 1}</Button>}
           <Button disabled={busy || !templateDirty || missingDescriptions} onClick={() => void save().catch(() => {})}>Simpan CP jenjang</Button>

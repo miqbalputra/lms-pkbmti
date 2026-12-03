@@ -291,7 +291,11 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		return c.JSON(fiber.Map{"revision": template.Revision, "cps": defs, "archived": sem.IsArchived})
+		lockedClasses, err := reportExcelLockedClasses(s.db, year, grade, semester, subject)
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"revision": template.Revision, "cps": defs, "archived": sem.IsArchived, "lockedClasses": lockedClasses})
 	}
 	if sem.IsArchived {
 		return fiber.NewError(409, "Semester diarsipkan")
@@ -358,6 +362,13 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 		definitions := reportJSON(in.CPs)
 		if definitions == template.Definitions {
 			return nil
+		}
+		lockedClasses, e := reportExcelLockedClasses(tx, year, grade, semester, subject)
+		if e != nil {
+			return e
+		}
+		if len(lockedClasses) > 0 {
+			return fiber.NewError(409, "CP dikunci untuk "+strings.Join(lockedClasses, ", ")+". Minta admin membuka kunci sebelum memperbarui CP.")
 		}
 		if template.ID == "" {
 			template = ReportCPTemplate{TahunAjaranID: year, Jenjang: grade, Semester: semester, MapelID: subject}
