@@ -17,7 +17,7 @@ import { ReportExcelPanel, type ReportExcelState } from '../components/ReportExc
 import { useNavigate } from 'react-router-dom'
 
 type Student = { id: string; nama: string; nis: string; nisn: string }
-type ClassRow = { id: string; jenjang: number; namaRombel: string; tahunAjaranId: string; waliKelasId?: string; tahunAjaran: { id: string; namaTahunAjaran: string; isAktif: boolean } }
+type ClassRow = { id: string; jenjang: number; namaRombel: string; tahunAjaranId: string; waliKelasId?: string; pokjar?: { namaPokjar: string; tipe: string }; tahunAjaran: { id: string; namaTahunAjaran: string; isAktif: boolean } }
 type Subject = { mapelId: string; name: string; group: string }
 type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string }
 type Period = { id: string; revision: number }
@@ -128,7 +128,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const qs = new URLSearchParams({ kelasId, semester, tahunAjaranId: year }).toString()
   const scopeRef = useRef(qs)
   scopeRef.current = qs
-  const { cps, cpSource, cpTeacher } = grid || emptyGrid
+  const { cps, cpSource, cpTeacher, cpPokjarId, cpPokjarGrade, cpProtected } = grid || emptyGrid
   const scoreStudents = grid?.students ?? students
   const { scores, narratives } = useMemo(() => displayGrid(grid || emptyGrid, gridDraft), [grid, gridDraft])
   const locked = (id: string) => tab === 'nilai' && grid?.lockedStudentIds
@@ -148,12 +148,16 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const inputsBusy = busy && saving !== 'automatic'
   const leave = useUnsavedChanges({ dirty: hasChanges, busy, save: saveCurrent, discard: discardCurrent })
   const gradeCPOpen = tab === 'cp'
-  const hasGradeCPTab = !readOnly && (gradeCPOpen || isAdmin || cpAssignmentError || !!cpAssignments?.isAdmin || !!cpAssignments?.grades.length)
+  const hasGradeCPTab = !readOnly && (gradeCPOpen || isAdmin || cpAssignmentError || !!cpAssignments?.isAdmin || !!cpAssignments?.grades.length || !!cpAssignments?.pokjars?.length)
+  const cpPokjar = cpAssignments?.pokjars?.find(row => row.id === cpPokjarId)
   const cpGrade = !readOnly && !isArchived && cpAssignments?.year.id === year && !cpAssignments.isAdmin
-    ? cpAssignments.grades.find(row => row.jenjang === selectedClass?.jenjang)
+    ? cpPokjarId ? cpPokjar?.grades.find(row => row.jenjang === cpPokjarGrade) : cpAssignments.grades.find(row => row.jenjang === selectedClass?.jenjang)
     : undefined
-  const canDraftGradeCP = !!cpGrade?.subjects?.some(subject => subject.id === mapelId)
-  const hasOtherCPSubjects = !!cpGrade?.subjects?.some(subject => subject.id !== mapelId)
+  const assignedCPSubjects = cpPokjarId
+    ? cpGrade?.pokjarOwners?.filter(row => row.semester === semester).map(row => row.mapelId)
+    : cpGrade?.subjects.map(subject => subject.id)
+  const canDraftGradeCP = !!assignedCPSubjects?.includes(mapelId)
+  const hasOtherCPSubjects = !!assignedCPSubjects?.some(id => id !== mapelId)
   const currentStep = !config ? 'report-scope' : tab === 'nilai' ? cps.length ? 'report-scores' : 'report-cp' : ['ready', 'final', 'published'].includes(record?.status || '') ? 'report-status' : 'report-student'
   const scoresByStudent = useMemo(() => {
     const result = new Map<string, Map<string, number | null>>()
@@ -626,6 +630,11 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const nextStatus = nextReportStatus[reportStatus]
   const finalStudent = studentId && locked(studentId)
   const classHasDrafts = students.some(student => !locked(student.id))
+  const classLabel = (row: ClassRow) => {
+    const label = `Kelas ${row.jenjang} ${row.namaRombel}`
+    return row.pokjar?.namaPokjar && availableClasses.some(other => other.id !== row.id && other.jenjang === row.jenjang && other.namaRombel === row.namaRombel)
+      ? `${label} · ${row.pokjar.namaPokjar}` : label
+  }
 
   return <div className="space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -634,12 +643,12 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
         {gradeCPOpen ? 'Kembali ke nilai per rombel' : isAdmin || cpAssignments?.isAdmin ? 'Penugasan CP' : activeReportYear ? 'Kelola CP' : 'Kelola CP tahun aktif'}
       </Button>}
     </div>
-    {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
+    {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? cpPokjarGrade || selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} initialPokjar={activeReportYear ? cpPokjarId : undefined} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
     <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />
     {aiProgress && <div className="flex items-center gap-3 rounded-lg border p-3 text-sm" role="status">Membuat saran AI: {aiProgress.done}/{aiProgress.total} siswa<Button variant="outline" onClick={() => aiController.current?.abort()}>Hentikan</Button></div>}
     <Card id="report-scope" tabIndex={-1} className="grid gap-3 p-4 sm:grid-cols-3">
       <div><Label>Tahun ajaran <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Tahun ajaran rapor" aria-required="true" value={year} disabled={busy || classesLoading} onChange={e => { const value = e.target.value; changeFilter(() => { setYear(value); setKelasId('') }) }}><option value="">Pilih tahun</option>{years.map(y => <option key={y.id} value={y.id}>{y.namaTahunAjaran}{y.isAktif ? '' : ' (arsip)'}</option>)}</Select></div>
-      <div><Label>Kelas <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Kelas rapor" aria-required="true" value={kelasId} disabled={busy || classesLoading || availableClasses.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setKelasId(value)) }}><option value="">Pilih kelas</option>{availableClasses.map(k => <option key={k.id} value={k.id}>Kelas {k.jenjang} {k.namaRombel}</option>)}</Select></div>
+      <div><Label>Kelas <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Kelas rapor" aria-required="true" value={kelasId} disabled={busy || classesLoading || availableClasses.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setKelasId(value)) }}><option value="">Pilih kelas</option>{availableClasses.map(k => <option key={k.id} value={k.id}>{classLabel(k)}</option>)}</Select></div>
       <div><Label>Semester <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Semester rapor" aria-required="true" value={semester} disabled={busy} onChange={e => { const value = e.target.value; changeFilter(() => setSemester(value)) }}><option>Ganjil</option><option>Genap</option></Select></div>
     </Card>
     {classesLoading && <p role="status" className="text-sm text-muted-foreground">Memuat daftar kelas…</p>}
@@ -693,12 +702,14 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
               </div>
             </div>
             {cpSource === 'pending' && <div role="status" className="space-y-1 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
-              <p className="font-semibold">CP belum tersedia untuk {config.subjects.find(subject => subject.mapelId === mapelId)?.name} · Semester {semester}.</p>
+              <p className="font-semibold">{cpPokjarId ? 'CP khusus Pokjar' : 'CP'} belum tersedia untuk {config.subjects.find(subject => subject.mapelId === mapelId)?.name} · Semester {semester}.</p>
               {cpTeacher ? <p>Guru penyusun CP · {cpTeacher}</p> : <p>Belum ada penyusun CP aktif untuk mapel ini.</p>}
               {!isArchived && !readOnly && <p>{canDraftGradeCP ? 'Tambahkan CP pertama agar nilai bisa diisi.' : cpTeacher ? 'Guru penyusun perlu menyiapkan CP sebelum nilai bisa diisi.' : isAdmin ? 'Tetapkan guru melalui Penugasan CP.' : 'Hubungi admin untuk menetapkan guru penyusun.'}</p>}
             </div>}
             {cpSource === 'legacy' && <p className="rounded-lg bg-muted/50 p-3 text-sm">Rombel ini memakai daftar CP lama untuk menjaga keterkaitan nilai dan deskripsi yang sudah tersimpan.</p>}
-            {cpSource === 'shared' && !isArchived && !readOnly && !canDraftGradeCP && <p className="text-sm text-muted-foreground">CP mapel ini dikelola oleh guru yang ditugaskan admin untuk mata pelajaran ini pada jenjang tersebut.</p>}
+            {cpProtected && <p className="rounded-lg bg-muted/50 p-3 text-sm">Mapel ini tetap memakai CP bersama untuk menjaga data rapor yang sudah tersimpan.</p>}
+            {cpSource === 'shared' && !cpProtected && !isArchived && !readOnly && !canDraftGradeCP && <p className="text-sm text-muted-foreground">CP mapel ini dikelola oleh guru yang ditugaskan admin untuk mata pelajaran ini pada jenjang tersebut.</p>}
+            {cpSource === 'pokjar' && <p className="text-sm text-muted-foreground">CP khusus Pokjar{cpPokjar ? ` · ${cpPokjar.nama}` : ''}.</p>}
             {cps.length > 0 && <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{cps.map((cp, i) => <div key={cp.id} className="rounded-md border p-3 text-sm"><dt className="font-semibold">CP {i + 1}</dt><dd className="break-words">{cp.label}</dd></div>)}</dl>}
           </section>}
           {mapelId && cps.length > 0 && <><p className="text-sm text-muted-foreground">Nilai rapor adalah rata-rata CP yang terisi, dibulatkan. Tempel blok angka dari Excel ke sel nilai pertama.</p>

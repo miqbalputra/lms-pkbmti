@@ -143,7 +143,7 @@ type ReportDocument struct {
 }
 
 func reportModels() []interface{} {
-	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}}
+	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}}
 }
 func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
@@ -175,7 +175,7 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/orang-tua/anak/:id/rapor-terbit/:reportId/print", s.reportParentPrint)
 }
 func (s *Server) reportClasses(c *fiber.Ctx) error {
-	q := s.db.Order("jenjang, nama_rombel").Preload("TahunAjaran")
+	q := s.db.Order("jenjang, nama_rombel, id").Preload("TahunAjaran").Preload("Pokjar")
 	switch c.Locals("role") {
 	case "admin", "kepala_sekolah":
 	case "guru":
@@ -567,13 +567,20 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 	}
 	var cpTeacher string
 	if grid.Source == "pending" {
-		owners, err := loadReportCPSubjectOwners(s.db, k.TahunAjaranID, k.Jenjang)
-		if err != nil {
-			return err
+		owner := grid.Pokjar.UserID
+		classes := reportCPGradeClasses(s.db, k.TahunAjaranID, k.Jenjang)
+		if grid.Pokjar.ID == "" {
+			owners, err := loadReportCPSubjectOwners(s.db, k.TahunAjaranID, k.Jenjang)
+			if err != nil {
+				return err
+			}
+			owner = owners.userID(mp)
+		} else {
+			classes = classes.Where("pokjar_id = ?", grid.Pokjar.PokjarID)
 		}
-		if owner := owners.userID(mp); owner != "" {
+		if owner != "" {
 			var names []string
-			if err = reportCPGradeTeachers(s.db, k.TahunAjaranID, k.Jenjang).Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error; err != nil {
+			if err = reportCPTeachers(s.db, classes).Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error; err != nil {
 				return err
 			}
 			if len(names) > 0 {
@@ -581,7 +588,7 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 			}
 		}
 	}
-	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs})
+	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "cpPokjarId": grid.Pokjar.PokjarID, "cpPokjarGrade": grid.Pokjar.Jenjang, "cpProtected": grid.Protected, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs})
 }
 
 // Sumatif grades can be managed by the homeroom tutor for any subject in that class.
@@ -661,14 +668,17 @@ func (s *Server) reportSaveGrid(c *fiber.Ctx) error {
 			return e
 		}
 		if len(in.CPs) != len(grid.CPs) {
-			return fiber.NewError(409, "Daftar CP berbeda. Muat ulang nilai. Perubahan CP melalui menu CP per jenjang")
+			return fiber.NewError(409, "Daftar CP berbeda. Muat ulang nilai. Perubahan CP melalui menu Kelola CP")
 		}
 		indexes := map[string]int{}
 		for i, cp := range grid.CPs {
 			if cp.ID != in.CPs[i].ID || cp.Label != in.CPs[i].Label {
-				return fiber.NewError(409, "Daftar CP berbeda. Muat ulang nilai. Perubahan CP melalui menu CP per jenjang")
+				return fiber.NewError(409, "Daftar CP berbeda. Muat ulang nilai. Perubahan CP melalui menu Kelola CP")
 			}
 			indexes[cp.ID] = i
+		}
+		if e := reportBindCPPokjar(tx, p.ID, mp, grid.Pokjar.ID); e != nil {
+			return e
 		}
 		seenScores := map[string]bool{}
 		for _, v := range in.Scores {
@@ -1011,6 +1021,9 @@ func (s *Server) reportSetStatus(c *fiber.Ctx) error {
 		return fiber.NewError(400, "Alasan revisi terlalu panjang")
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if e := lockReportCPGrade(tx, k.TahunAjaranID, k.Jenjang); e != nil {
+			return e
+		}
 		if e := reportLock(tx, &p, in.Revision); e != nil {
 			return e
 		}

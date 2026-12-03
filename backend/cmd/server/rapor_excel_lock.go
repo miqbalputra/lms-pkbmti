@@ -135,6 +135,11 @@ func (s *Server) reportSetExcelLock(c *fiber.Ctx) error {
 		}
 		p.CPExcelLock = reportExcelUnlocked
 		if *in.Locked {
+			for subject, grid := range grids {
+				if e = reportBindCPPokjar(tx, p.ID, subject, grid.Pokjar.ID); e != nil {
+					return e
+				}
+			}
 			p.CPExcelLock = uuid.NewString() + ":" + digest
 		}
 		changed = true
@@ -153,11 +158,10 @@ func (s *Server) reportSetExcelLock(c *fiber.Ctx) error {
 	return c.JSON(p)
 }
 
-func reportExcelLockedClasses(db *gorm.DB, year string, grade int, semester, subject string) ([]string, error) {
-	periods := db.Model(&ReportPeriod{}).Select("kelas_id").Where("tahun_ajaran_id = ? AND semester = ? AND cp_excel_lock <> '' AND cp_excel_lock <> ?", year, semester, reportExcelUnlocked)
-	links := db.Model(&KelasMapel{}).Select("kelas_id").Where("mapel_id = ?", subject)
+func reportExcelLockedClasses(db *gorm.DB, periods *gorm.DB) ([]string, error) {
+	locked := periods.Session(&gorm.Session{}).Select("kelas_id").Where("cp_excel_lock <> '' AND cp_excel_lock <> ?", reportExcelUnlocked)
 	var classes []Kelas
-	err := db.Where("tahun_ajaran_id = ? AND jenjang = ? AND id IN (?) AND id IN (?)", year, grade, periods, links).
+	err := db.Where("id IN (?)", locked).
 		Order("nama_rombel, id").Find(&classes).Error
 	names := make([]string, 0, len(classes))
 	for _, k := range classes {

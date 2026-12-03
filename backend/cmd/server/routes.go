@@ -1511,6 +1511,7 @@ func (s *Server) deletePokjar(c *fiber.Ctx) error {
 	return s.deleteReferenced(c, "pokjar", &Pokjar{},
 		deleteReference{&Kelas{}, "pokjar_id", "kelas"},
 		deleteReference{&PesertaDidik{}, "pokjar_id", "peserta didik"},
+		deleteReference{&ReportCPPokjar{}, "pokjar_id", "CP khusus Pokjar"},
 	)
 }
 
@@ -1688,6 +1689,7 @@ func (s *Server) deleteMapel(c *fiber.Ctx) error {
 	}{
 		{"rekap_nilai_akhirs", &RekapNilaiAkhir{}},
 		{"kelas_mapels", &KelasMapel{}},
+		{"CP khusus Pokjar", &ReportCPPokjar{}},
 		{"penugasan_guru_mapels", &PenugasanGuruMapel{}},
 		{"temas", &Tema{}},
 		{"jurnal_mengajars", &JurnalMengajar{}},
@@ -1798,6 +1800,7 @@ func (s *Server) deleteTahunAjaran(c *fiber.Ctx) error {
 			{&RPP{}, "tahun_ajaran_id", "RPP"},
 			{&KalenderEvent{}, "tahun_ajaran_id", "kalender"},
 			{&CatatanRapor{}, "tahun_ajaran_id", "catatan rapor"},
+			{&ReportCPPokjar{}, "tahun_ajaran_id", "CP khusus Pokjar"},
 		}
 		for _, ref := range refs {
 			var count int64

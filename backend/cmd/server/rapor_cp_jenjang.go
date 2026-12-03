@@ -48,11 +48,18 @@ func reportCPGradeClasses(db *gorm.DB, year string, grade int) *gorm.DB {
 }
 
 func reportCPGradeSubjects(db *gorm.DB, year string, grade int) *gorm.DB {
-	return db.Model(&KelasMapel{}).Select("mapel_id").Where("kelas_id IN (?)", reportCPGradeClasses(db, year, grade))
+	return reportCPClassSubjects(db, reportCPGradeClasses(db, year, grade))
+}
+
+func reportCPClassSubjects(db *gorm.DB, classes *gorm.DB) *gorm.DB {
+	return db.Model(&KelasMapel{}).Select("mapel_id").Where("kelas_id IN (?)", classes)
 }
 
 func reportCPGradeTeachers(db *gorm.DB, year string, grade int) *gorm.DB {
-	classes := reportCPGradeClasses(db, year, grade)
+	return reportCPTeachers(db, reportCPGradeClasses(db, year, grade))
+}
+
+func reportCPTeachers(db *gorm.DB, classes *gorm.DB) *gorm.DB {
 	homeroom := db.Model(&Kelas{}).Select("wali_kelas_id").Where("id IN (?)", classes)
 	teaching := db.Model(&PenugasanGuruMapel{}).Select("tutor_id").Where("kelas_id IN (?)", classes)
 	return db.Model(&User{}).Joins("JOIN tutors ON tutors.id = users.tutor_id").
@@ -91,28 +98,32 @@ func loadReportCPSubjectOwners(db *gorm.DB, year string, grade int) (reportCPSub
 	return owners, nil
 }
 
+type reportCPTeacher struct {
+	ID   string `json:"id"`
+	Nama string `json:"nama"`
+}
+type reportCPSubjectRow struct {
+	ID          string `json:"id"`
+	NamaMapel   string `json:"namaMapel"`
+	UserID      string `json:"userId"`
+	TeacherName string `json:"teacherName,omitempty"`
+}
+type reportCPGradeRow struct {
+	Jenjang      int                   `json:"jenjang"`
+	Subjects     []reportCPSubjectRow  `json:"subjects"`
+	Teachers     []reportCPTeacher     `json:"teachers,omitempty"`
+	PokjarOwners []reportCPPokjarOwner `json:"pokjarOwners,omitempty"`
+}
+
 func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
-	role := c.Locals("role")
+	role, _ := c.Locals("role").(string)
 	if role != "admin" && role != "guru" {
 		return fiber.ErrForbidden
 	}
-	type teacher struct {
-		ID   string `json:"id"`
-		Nama string `json:"nama"`
-	}
-	type subjectRow struct {
-		ID          string `json:"id"`
-		NamaMapel   string `json:"namaMapel"`
-		UserID      string `json:"userId"`
-		TeacherName string `json:"teacherName,omitempty"`
-	}
-	type gradeRow struct {
-		Jenjang  int          `json:"jenjang"`
-		Subjects []subjectRow `json:"subjects"`
-		Teachers []teacher    `json:"teachers,omitempty"`
-	}
 	var year TahunAjaran
-	grades := []gradeRow{}
+	grades := []reportCPGradeRow{}
+	pokjars := []reportCPPokjarMenu{}
+	archived := []string{}
 	err := s.db.Where("is_aktif = ?", true).First(&year).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
@@ -120,7 +131,7 @@ func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 	if year.ID != "" {
 		teacherNames := map[string]string{}
 		if role == "admin" {
-			var teachers []teacher
+			var teachers []reportCPTeacher
 			if err = s.db.Table("users").Select("users.id, tutors.nama").Joins("JOIN tutors ON tutors.id = users.tutor_id").Where("users.role = ?", "guru").Scan(&teachers).Error; err != nil {
 				return err
 			}
@@ -141,13 +152,13 @@ func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 			if err = s.db.Where("id IN (?)", reportCPGradeSubjects(s.db, year.ID, level)).Order("nama_mapel, id").Find(&subjects).Error; err != nil {
 				return err
 			}
-			row := gradeRow{Jenjang: level, Subjects: []subjectRow{}}
+			row := reportCPGradeRow{Jenjang: level, Subjects: []reportCPSubjectRow{}}
 			for _, subject := range subjects {
 				owner := owners.userID(subject.ID)
 				if role == "guru" && owner != c.Locals("userID") {
 					continue
 				}
-				row.Subjects = append(row.Subjects, subjectRow{subject.ID, subject.NamaMapel, owner, teacherNames[owner]})
+				row.Subjects = append(row.Subjects, reportCPSubjectRow{subject.ID, subject.NamaMapel, owner, teacherNames[owner]})
 			}
 			if role == "admin" {
 				if err = reportCPGradeTeachers(s.db, year.ID, level).Select("users.id, tutors.nama").Order("tutors.nama, users.id").Scan(&row.Teachers).Error; err != nil {
@@ -158,8 +169,15 @@ func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 			}
 			grades = append(grades, row)
 		}
+		pokjars, err = reportCPPokjarMenus(s.db, year.ID, role, c.Locals("userID").(string))
+		if err != nil {
+			return err
+		}
+		if err = s.db.Model(&Semester{}).Where("tahun_ajaran_id = ? AND is_archived = ?", year.ID, true).Pluck("nama_semester", &archived).Error; err != nil {
+			return err
+		}
 	}
-	return c.JSON(fiber.Map{"year": year, "isAdmin": role == "admin", "grades": grades})
+	return c.JSON(fiber.Map{"year": year, "isAdmin": role == "admin", "grades": grades, "pokjars": pokjars, "archivedSemesters": archived})
 }
 
 func (s *Server) reportCPGrade(c *fiber.Ctx) (string, int, error) {
@@ -188,6 +206,9 @@ func (s *Server) reportSetCPAssignment(c *fiber.Ctx) error {
 	}
 	if subject == "" || c.BodyParser(&in) != nil || in.UserID == nil {
 		return fiber.ErrBadRequest
+	}
+	if c.Query("pokjarId") != "" {
+		return s.reportSetCPPokjarAssignment(c, year, grade, *in.UserID)
 	}
 	a := ReportCPSubjectAssignment{TahunAjaranID: year, Jenjang: grade, MapelID: subject, UserID: *in.UserID}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
@@ -263,6 +284,9 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if c.Query("pokjarId") != "" {
+		return s.reportCPPokjarTemplate(c, year, grade)
+	}
 	semester, subject := c.Query("semester"), c.Query("mapelId")
 	if !reportSemester(semester) || subject == "" {
 		return fiber.ErrBadRequest
@@ -291,7 +315,8 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		lockedClasses, err := reportExcelLockedClasses(s.db, year, grade, semester, subject)
+		periods := reportCPTemplatePeriods(s.db, year, grade, semester, subject, ReportCPPokjar{})
+		lockedClasses, err := reportExcelLockedClasses(s.db, periods)
 		if err != nil {
 			return err
 		}
@@ -300,12 +325,9 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 	if sem.IsArchived {
 		return fiber.NewError(409, "Semester diarsipkan")
 	}
-	var in struct {
-		Revision int                  `json:"revision"`
-		CPs      []reportCPDefinition `json:"cps"`
-	}
-	if c.BodyParser(&in) != nil || len(in.CPs) < 1 || len(in.CPs) > 100 {
-		return fiber.NewError(400, "Isi 1–100 CP")
+	in, err := reportReadCPTemplateInput(c)
+	if err != nil {
+		return err
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// Recheck ownership under the same lock used for reassignment.
@@ -323,52 +345,10 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 		if e != nil {
 			return e
 		}
-		if template.Revision != in.Revision {
-			return fiber.NewError(409, "CP berubah. Muat ulang sebelum menyimpan")
-		}
-		remaining := map[string]string{}
-		for _, cp := range old {
-			remaining[cp.ID] = cp.Label
-		}
-		for i := range in.CPs {
-			cp := &in.CPs[i]
-			cp.Label = reportLowercaseCPStart(strings.TrimSpace(cp.Label))
-			if cp.Label == "" || len([]rune(cp.Label)) > 500 {
-				return fiber.NewError(400, "Label CP wajib diisi (maksimal 500 karakter)")
-			}
-			if cp.ID == "" {
-				cp.ID = uuid.NewString()
-				continue
-			}
-			if _, ok := remaining[cp.ID]; !ok {
-				return fiber.NewError(400, "ID CP tidak valid")
-			}
-			delete(remaining, cp.ID)
-		}
-		removed := []string{}
-		for id := range remaining {
-			removed = append(removed, id)
-		}
-		if len(removed) > 0 {
-			localIDs := tx.Model(&ReportCP{}).Select("id").Where("shared_cp_id IN ?", removed)
-			var scores int64
-			if e = tx.Model(&ReportScore{}).Where("cp_id IN (?) AND value IS NOT NULL", localIDs).Count(&scores).Error; e != nil {
-				return e
-			}
-			if scores > 0 {
-				return fiber.NewError(409, "CP yang sudah memiliki nilai siswa tidak dapat dihapus")
-			}
-		}
-		definitions := reportJSON(in.CPs)
-		if definitions == template.Definitions {
-			return nil
-		}
-		lockedClasses, e := reportExcelLockedClasses(tx, year, grade, semester, subject)
-		if e != nil {
+		periods := reportCPTemplatePeriods(tx, year, grade, semester, subject, ReportCPPokjar{})
+		definitions, e := reportPrepareCPTemplate(tx, periods, template.Revision, template.Definitions, old, in)
+		if e != nil || definitions == template.Definitions {
 			return e
-		}
-		if len(lockedClasses) > 0 {
-			return fiber.NewError(409, "CP dikunci untuk "+strings.Join(lockedClasses, ", ")+". Minta admin membuka kunci sebelum memperbarui CP.")
 		}
 		if template.ID == "" {
 			template = ReportCPTemplate{TahunAjaranID: year, Jenjang: grade, Semester: semester, MapelID: subject}
@@ -381,23 +361,89 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 		}
 		// Local legacy CP and frozen report snapshots are preserved. Draft grids
 		// using the template refresh their revisions and flag saved narratives.
-		classes := reportCPGradeClasses(tx, year, grade).Where("id IN (?)", tx.Model(&KelasMapel{}).Select("kelas_id").Where("mapel_id = ?", subject))
 		legacy := tx.Model(&ReportCP{}).Select("period_id").Where("mapel_id = ? AND (shared_cp_id IS NULL OR shared_cp_id = '')", subject)
-		periods := tx.Model(&ReportPeriod{}).Where("kelas_id IN (?) AND tahun_ajaran_id = ? AND semester = ?", classes, year, semester)
 		shared := periods.Session(&gorm.Session{}).Where("id NOT IN (?)", legacy)
-		if e = tx.Model(&ReportNarrative{}).Where("mapel_id = ? AND period_id IN (?)", subject, shared.Session(&gorm.Session{}).Select("id")).Update("reviewed_revision", -1).Error; e != nil {
+		if e = reportRefreshCPPeriods(tx, shared, subject); e != nil {
 			return e
 		}
-		if e = reportAdoptMatchingCPs(tx, periods.Session(&gorm.Session{}).Select("id"), subject, in.CPs); e != nil {
-			return e
-		}
-		return shared.Update("revision", gorm.Expr("revision + 1")).Error
+		return reportAdoptMatchingCPs(tx, periods.Session(&gorm.Session{}).Select("id"), subject, in.CPs)
 	})
 	if err != nil {
 		return err
 	}
 	s.reportAudit(c, "cp_jenjang", fmt.Sprintf("%s/%d/%s/%s", year, grade, semester, subject))
 	return c.JSON(fiber.Map{"revision": in.Revision, "cps": in.CPs, "archived": false})
+}
+
+type reportCPTemplateInput struct {
+	Revision int                  `json:"revision"`
+	CPs      []reportCPDefinition `json:"cps"`
+}
+
+func reportReadCPTemplateInput(c *fiber.Ctx) (*reportCPTemplateInput, error) {
+	var in reportCPTemplateInput
+	if c.BodyParser(&in) != nil || len(in.CPs) < 1 || len(in.CPs) > 100 {
+		return nil, fiber.NewError(400, "Isi 1–100 CP")
+	}
+	return &in, nil
+}
+
+func reportPrepareCPTemplate(tx *gorm.DB, periods *gorm.DB, revision int, previous string, old []reportCPDefinition, in *reportCPTemplateInput) (string, error) {
+	if revision != in.Revision {
+		return "", fiber.NewError(409, "CP berubah. Muat ulang sebelum menyimpan")
+	}
+	remaining := map[string]bool{}
+	for _, cp := range old {
+		remaining[cp.ID] = true
+	}
+	for i := range in.CPs {
+		cp := &in.CPs[i]
+		cp.Label = reportLowercaseCPStart(strings.TrimSpace(cp.Label))
+		if cp.Label == "" || len([]rune(cp.Label)) > 500 {
+			return "", fiber.NewError(400, "Label CP wajib diisi (maksimal 500 karakter)")
+		}
+		if cp.ID == "" {
+			cp.ID = uuid.NewString()
+			continue
+		}
+		if !remaining[cp.ID] {
+			return "", fiber.NewError(400, "ID CP tidak valid")
+		}
+		delete(remaining, cp.ID)
+	}
+	definitions := reportJSON(in.CPs)
+	if definitions == previous {
+		return definitions, nil
+	}
+	if len(remaining) > 0 {
+		removed := make([]string, 0, len(remaining))
+		for id := range remaining {
+			removed = append(removed, id)
+		}
+		localIDs := tx.Model(&ReportCP{}).Select("id").Where("shared_cp_id IN ?", removed)
+		var scores int64
+		if err := tx.Model(&ReportScore{}).Where("cp_id IN (?) AND value IS NOT NULL", localIDs).Count(&scores).Error; err != nil {
+			return "", err
+		}
+		if scores > 0 {
+			return "", fiber.NewError(409, "CP yang sudah memiliki nilai siswa tidak dapat dihapus")
+		}
+	}
+	locked, err := reportExcelLockedClasses(tx, periods)
+	if err != nil {
+		return "", err
+	}
+	if len(locked) > 0 {
+		return "", fiber.NewError(409, "CP dikunci untuk "+strings.Join(locked, ", ")+". Minta admin membuka kunci sebelum memperbarui CP.")
+	}
+	return definitions, nil
+}
+
+func reportRefreshCPPeriods(db *gorm.DB, periods *gorm.DB, subject string) error {
+	if err := db.Model(&ReportNarrative{}).Where("mapel_id = ? AND period_id IN (?)", subject, periods.Session(&gorm.Session{}).Select("id")).Update("reviewed_revision", -1).Error; err != nil {
+		return err
+	}
+	return periods.Session(&gorm.Session{}).Update("revision", gorm.Expr("revision + 1")).Error
 }
 
 func reportAdoptMatchingCPs(db *gorm.DB, periods *gorm.DB, subject string, defs []reportCPDefinition) error {
@@ -434,8 +480,10 @@ func reportAdoptMatchingCPs(db *gorm.DB, periods *gorm.DB, subject string, defs 
 }
 
 type reportCPGrid struct {
-	CPs    []ReportCP
-	Source string
+	CPs       []ReportCP
+	Source    string
+	Pokjar    ReportCPPokjar
+	Protected bool
 }
 
 func lockReportCPGrade(db *gorm.DB, year string, grade int) error {
@@ -467,11 +515,15 @@ func reportEffectiveCPs(db *gorm.DB, k Kelas, p ReportPeriod, subject string) (r
 		grid.Source = "legacy"
 		return grid, nil
 	}
-	_, defs, err := loadReportCPTemplate(db, k.TahunAjaranID, k.Jenjang, p.Semester, subject)
+	set, defs, protected, err := reportClassCPDefinitions(db, k, p, subject)
+	grid.Pokjar, grid.Protected = set, protected
 	if err != nil || len(defs) == 0 {
 		return grid, err
 	}
 	grid.Source = "shared"
+	if set.ID != "" {
+		grid.Source = "pokjar"
+	}
 	for i, def := range defs {
 		cp := mapped[def.ID]
 		if cp.ID == "" {

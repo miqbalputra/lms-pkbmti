@@ -373,22 +373,27 @@ func (s *Server) reportImportConfirm(c *fiber.Ctx) error {
 			if existing > 0 {
 				return fiber.NewError(409, sub.Name+": sudah ada CP; impor tidak menimpa data")
 			}
-			_, definitions, e := loadReportCPTemplate(tx, k.TahunAjaranID, k.Jenjang, p.Semester, mp)
+			set, definitions, _, e := reportClassCPDefinitions(tx, k, p, mp)
 			if e != nil {
 				return e
 			}
-			if len(definitions) == 0 && !archived && len(sub.Labels) > 0 {
-				return fiber.NewError(409, sub.Name+": minta guru yang ditugaskan menyimpan CP jenjang sebelum impor")
+			if len(definitions) == 0 && (!archived || set.ID != "") && len(sub.Labels) > 0 {
+				return fiber.NewError(409, sub.Name+": minta guru yang ditugaskan menyimpan CP sebelum impor")
 			}
 			if len(definitions) > 0 && len(sub.Labels) != len(definitions) {
-				return fiber.NewError(409, sub.Name+": daftar CP workbook harus sesuai dengan CP jenjang")
+				return fiber.NewError(409, sub.Name+": daftar CP workbook harus sesuai dengan CP yang dipakai rombel")
+			}
+			if len(sub.Labels) > 0 {
+				if e = reportBindCPPokjar(tx, p.ID, mp, set.ID); e != nil {
+					return e
+				}
 			}
 			for i, label := range sub.Labels {
 				cp := ReportCP{PeriodID: p.ID, MapelID: mp, Label: label, Urutan: i + 1}
 				if len(definitions) > 0 {
 					def := definitions[i]
 					if reportLowercaseCPStart(strings.TrimSpace(label)) != def.Label {
-						return fiber.NewError(409, sub.Name+": daftar CP workbook harus sesuai dengan CP jenjang")
+						return fiber.NewError(409, sub.Name+": daftar CP workbook harus sesuai dengan CP yang dipakai rombel")
 					}
 					cp.SharedCPID, cp.Label = def.ID, def.Label
 				}
