@@ -2,6 +2,59 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { saveFixtureGradeCP } from './report-grade-cp-fixture'
 
+test('wali kelas mengunduh dan mengimpor template gabungan setelah CP lengkap', async ({ page, request }) => {
+  test.skip(process.env.E2E_RAPOR_ISOLATED !== '1', 'Requires a fresh in-memory report fixture.')
+  expect(await (await request.get('/__report-audit')).json()).toMatchObject({ isolated: true, storage: 'memory' })
+  await page.addInitScript(() => localStorage.setItem('pkbmti-lms-install-prompt:last-dismissed-at', String(Date.now())))
+  const admin = await (await request.post('/api/auth/login', { data: { login: 'admin', password: 'Admin123' } })).json()
+  await page.goto('/')
+  await page.getByPlaceholder('Masukkan username atau email').fill('wali-rapor')
+  await page.getByPlaceholder('Masukkan password').fill('Guru12345')
+  const response = page.waitForResponse(r => r.url().endsWith('/api/auth/login') && r.request().method() === 'POST')
+  await page.getByRole('button', { name: 'Masuk', exact: true }).click()
+  const { accessToken, user } = await (await response).json()
+  await page.getByRole('navigation', { name: 'Menu aplikasi', exact: true }).getByRole('link', { name: 'Input Nilai Rapor', exact: true }).click()
+  await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 R' })
+  await page.getByLabel('Semester rapor').selectOption('Genap')
+  const kelas = await page.getByLabel('Kelas rapor').inputValue()
+  const scope = await (await request.get(`/api/rapor-sumatif/period?kelasId=${kelas}&semester=Genap`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })).json()
+  const mapel = scope.config.subjects[0].mapelId
+  const grade = `/${scope.class.jenjang}?tahunAjaranId=${scope.class.tahunAjaranId}&mapelId=${mapel}`
+  const assigned = await request.put('/api/rapor-sumatif/cp-assignments' + grade, {
+    headers: { Authorization: `Bearer ${admin.accessToken}` }, data: { userId: user.id },
+  })
+  expect(assigned.status(), await assigned.text()).toBe(200)
+
+  const download = page.getByRole('button', { name: 'Unduh Template Excel Input Rapor' })
+  await download.click()
+  const missing = page.getByRole('alertdialog', { name: 'CP belum lengkap' })
+  await expect(missing.getByText('Bahasa Indonesia', { exact: true })).toBeVisible()
+  await expect(missing.getByText('Guru penyusun CP · Tutor Rapor', { exact: true })).toBeVisible()
+  await missing.getByRole('button', { name: 'Tutup' }).click()
+
+  const saved = await request.put('/api/rapor-sumatif/cp-templates' + grade + '&semester=Genap', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    data: { revision: 0, cps: [{ label: 'Membaca teks pendek' }] },
+  })
+  expect(saved.status(), await saved.text()).toBe(200)
+  const downloading = page.waitForEvent('download')
+  await download.click()
+  const workbook = await downloading
+  expect(workbook.suggestedFilename()).toMatch(/template-rapor.*\.xlsx$/)
+  await page.getByLabel('Template rapor yang sudah diisi').setInputFiles({
+    name: workbook.suggestedFilename(),
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: await readFile(await workbook.path()),
+  })
+  await page.getByRole('button', { name: 'Impor Nilai Rapor', exact: true }).click()
+  const confirm = page.getByRole('alertdialog', { name: 'Simpan isian dari Excel?' })
+  await expect(confirm).toBeVisible()
+  await confirm.getByRole('button', { name: 'Impor dan simpan' }).click()
+  await expect(page.getByText('Tidak ada perubahan pada isian rapor.', { exact: true })).toBeVisible()
+})
+
 test('admin mengunci CP dan guru memakai template Excel dari mapel yang dia ampu', async ({ page, request, context, browser, baseURL }) => {
   test.skip(process.env.E2E_RAPOR_ISOLATED !== '1', 'Requires a fresh in-memory report fixture.')
   test.setTimeout(60_000)

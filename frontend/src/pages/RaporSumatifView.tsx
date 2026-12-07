@@ -14,6 +14,7 @@ import { ReportGradeCPPanel, maxReportCPs, type ReportCPAssignments, type Report
 import { useUnsavedChanges } from '../context/useUnsavedChanges'
 import { ReportWorkflowGuide } from '../components/ReportWorkflowGuide'
 import { ReportExcelPanel, type ReportExcelState } from '../components/ReportExcelPanel'
+import { ReportClassExcelPanel, type ClassExcelResult } from '../components/ReportClassExcelPanel'
 import { ReportGradeScalesPanel, type ReportGradeScalesActions } from '../components/ReportGradeScalesPanel'
 import { useNavigate } from 'react-router-dom'
 
@@ -627,6 +628,16 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     })
   }
 
+  async function afterClassExcelImport(result: ClassExcelResult) {
+    invalidateReport()
+    await refreshPeriod().catch(() => undefined)
+    if (mapelId) await loadGrid().catch(() => undefined)
+    const total = result.scores + result.attendance + result.extras
+    toast.success(total
+      ? `${result.scores} nilai CP, ${result.attendance} rekap presensi, dan ekstrakurikuler ${result.extras} peserta didik tersimpan.`
+      : 'Tidak ada perubahan pada isian rapor.')
+  }
+
   async function updateReportStatus(status: string) {
     let reason = ''
     if (status === 'draft' && locked(studentId)) {
@@ -688,6 +699,8 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
             </div>
           </li>)}</ul>
         </Card>}
+        {canManage && !isAdmin && !readOnly && !isArchived && <ReportClassExcelPanel key={qs} qs={qs} token={token}
+          disabled={busy || hasChanges} onBusy={setBusy} onImported={afterClassExcelImport} />}
         <Card id="report-cp" tabIndex={-1} className="space-y-3 p-4"><Label>Mata pelajaran <span className="text-xs text-primary">Wajib</span></Label>
           <Select id="report-mapel" aria-label="Mata pelajaran rapor" aria-required="true" value={mapelId} disabled={busy || writableSubjects.length + viewableSubjects.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setMapelId(value)) }}>
             <option value="">Pilih mapel</option>
@@ -784,7 +797,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
           {doc && <Card className="space-y-4 p-4"><div><h3 className="font-bold">{doc.student.nama}</h3><p className="mt-1 text-sm font-semibold text-primary">{statusLabels[reportStatus] || 'Draf'}</p>{record && record.version > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Riwayat versi final · Versi {record.version}</summary><div className="mt-2 flex flex-wrap gap-2">{Array.from({ length: record.version }, (_, i) => <Button key={i} variant="outline" size="sm" disabled={busy || dirty} onClick={() => void run(() => showPDF('rapor', false, i + 1))}>Lihat versi {i + 1}</Button>)}</div></details>}</div>
             <table className="w-full text-sm"><thead><tr><th className="text-left">Mata pelajaran</th><th>Nilai</th><th className="text-left">Capaian kompetensi</th></tr></thead><tbody>{doc.subjects.map(m => <tr key={m.mapelId} className="border-t"><td className="p-2">{m.name}</td><td className="p-2 text-center">{m.score ?? '—'}{!finalStudent && !m.complete && <div className="whitespace-nowrap text-xs text-amber-700">{m.cpCount ? `${m.filledCpCount ?? 0} dari ${m.cpCount} CP terisi` : 'CP belum lengkap'}</div>}</td><td className="space-y-2 p-2"><p>{m.strength}</p>{m.growth && <p>{m.growth}</p>}{m.stale && <p className="text-amber-700">Perlu ditinjau</p>}</td></tr>)}</tbody></table>
             <p className="text-sm">Ketidakhadiran: Sakit {doc.attendance.sakit} hari · Izin {doc.attendance.izin} hari · Tanpa keterangan {doc.attendance.alpa} hari</p>
-            <p className="text-xs text-muted-foreground">Sumber presensi: {['final', 'published'].includes(record?.status || '') ? 'versi rapor yang sudah dibekukan' : doc.attendanceSource === 'manual' ? 'rekap manual dari catatan kertas' : doc.attendanceSource === 'historical' ? 'rekap historis hasil impor Excel' : 'otomatis dari presensi aplikasi'}. {doc.attendanceSource === 'manual' && canManage && !locked(studentId) && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => setTab('presensi')}>Isi / periksa rekap presensi</Button>}</p>
+            <p className="text-xs text-muted-foreground">Sumber presensi: {['final', 'published'].includes(record?.status || '') ? 'versi rapor yang sudah dibekukan' : doc.attendanceSource === 'manual' ? 'rekap manual dari catatan kertas' : doc.attendanceSource === 'historical' ? 'rekap historis hasil impor Excel' : doc.attendanceSource === 'excel' ? 'rekap dari template rapor' : 'otomatis dari presensi aplikasi'}. {doc.attendanceSource === 'manual' && canManage && !locked(studentId) && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => setTab('presensi')}>Isi / periksa rekap presensi</Button>}</p>
             <fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || locked(studentId)} className="space-y-3"><Label htmlFor="report-note">Catatan wali kelas <span className="text-xs text-muted-foreground">Opsional</span></Label><textarea id="report-note" aria-label="Catatan wali kelas" className={textClass} value={details.note} onChange={e => { setDetails({ ...details, note: e.target.value }); markEdited() }} />
               <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">Identitas untuk lembar cetak</summary><p className="my-2 text-xs text-muted-foreground">Nama, NIS, dan NISN mengikuti master peserta didik. Data pelengkap disimpan pada rapor semester ini.</p><div className="grid gap-3 sm:grid-cols-2">{[['birthPlace', 'Tempat lahir'], ['birthDate', 'Tanggal lahir'], ['religion', 'Agama'], ['phone', 'Telepon'], ['address', 'Alamat'], ['father', 'Nama ayah'], ['mother', 'Nama ibu'], ['fatherJob', 'Pekerjaan ayah'], ['motherJob', 'Pekerjaan ibu'], ['guardian', 'Nama wali'], ['guardianJob', 'Pekerjaan wali'], ['admissionClass', 'Kelas saat diterima'], ['admissionYear', 'Tahun masuk'], ['admissionStatus', 'Status saat diterima']].map(([key, label]) => <div key={key}><Label>{label}</Label><Input aria-label={label} type={key === 'birthDate' ? 'date' : 'text'} value={details.identity?.[key] || ''} onChange={e => { setDetails({ ...details, identity: { ...details.identity, [key]: e.target.value } }); markEdited() }} /></div>)}</div></details>
               {semester === 'Genap' && promotionRules && <div id="report-promotion" tabIndex={-1} className="space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4">

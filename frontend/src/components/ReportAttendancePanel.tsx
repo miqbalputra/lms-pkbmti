@@ -13,7 +13,7 @@ type Row = { studentId: string; status: string; source: string; attendance: Coun
 type Grid = { period: { revision: number }; mode: string; rows: Row[]; readOnly: boolean }
 type Draft = Record<keyof Counts, string>
 const fields = [['sakit', 'Sakit'], ['izin', 'Izin'], ['alpa', 'Alpa']] as const
-const sourceLabels: Record<string, string> = { automatic: 'Otomatis dari presensi', manual: 'Rekap manual', historical: 'Rekap impor Excel', frozen: 'Rapor final / terbit' }
+const sourceLabels: Record<string, string> = { automatic: 'Otomatis dari presensi', manual: 'Rekap manual', historical: 'Rekap impor Excel', excel: 'Rekap dari template rapor', frozen: 'Rapor final / terbit' }
 const attendanceValidation = 'Lengkapi Sakit, Izin, dan Alpa dengan bilangan bulat 0–366 hari. Isi 0 jika nihil; total maksimal 366 hari.'
 export type ReportAttendanceActions = { save: () => Promise<void>; discard: () => Promise<void> }
 
@@ -136,7 +136,7 @@ export function ReportAttendancePanel({ token, qs, students, isAdmin, canEdit, s
       {saveError ? <p role="alert" className="text-sm text-destructive">Presensi belum tersimpan. {saveError}</p>
         : writable && <p role="status" className="text-sm text-muted-foreground">{busy ? 'Menyimpan presensi…' : modeChanged ? 'Pilihan sumber akan disimpan otomatis.' : incompleteRows ? 'Lengkapi Sakit, Izin, dan Alpa. Isi 0 jika nihil.' : hasDrafts ? 'Menunggu simpan otomatis…' : saved === 'automatic' ? 'Presensi tersimpan otomatis.' : saved ? 'Presensi tersimpan.' : ''}</p>}
       {grid.readOnly && <p className="text-sm text-amber-700">Tahun ajaran atau semester ini sudah diarsipkan. Rekap hanya dapat dilihat.</p>}
-      {grid.mode === 'manual' ? <p className="text-sm">Isi jumlah <strong>hari</strong> Sakit, Izin, dan Alpa. Tulis <strong>0</strong> jika tidak ada; kolom kosong berarti belum diisi. Hanya baris yang Anda ubah yang akan disimpan.</p> : <p className="text-sm">Rekap dihitung dari presensi aplikasi per hari. Untuk memakai catatan kertas, minta admin memilih sumber rekap manual.</p>}
+      {grid.mode === 'manual' ? <p className="text-sm">Isi jumlah <strong>hari</strong> Sakit, Izin, dan Alpa. Tulis <strong>0</strong> jika tidak ada; kolom kosong berarti belum diisi. Hanya baris yang Anda ubah yang akan disimpan.</p> : <p className="text-sm">Rapor menggunakan rekap dari presensi aplikasi per hari atau isian wali kelas dari template rapor.</p>}
     </Card>
     <Card className="overflow-auto p-3">
       <table className="w-full text-sm" aria-label="Rekap presensi rapor"><thead><tr><th className="min-w-44 p-2 text-left">Peserta didik</th>{fields.map(([key, label]) => <th key={key} className="min-w-24 p-2">{label} (hari)</th>)}<th className="min-w-44 p-2 text-left">Keterangan</th></tr></thead><tbody>{grid.rows.map(row => {

@@ -120,6 +120,7 @@ type ReportDetails struct {
 	Extras               []ReportExtra           `json:"extras"`
 	HistoricalAttendance *ReportAttendance       `json:"historicalAttendance,omitempty"`
 	ManualAttendance     *ReportAttendanceCounts `json:"manualAttendance,omitempty"`
+	AttendanceFromExcel  bool                    `json:"attendanceFromExcel,omitempty"`
 	Identity             map[string]string       `json:"identity,omitempty"`
 }
 type ReportSubject struct {
@@ -163,6 +164,8 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Put("/rapor-sumatif/excel-lock", s.reportSetExcelLock)
 	api.Get("/rapor-sumatif/excel-template", s.reportDownloadExcel)
 	api.Post("/rapor-sumatif/excel-upload", s.reportUploadExcel)
+	api.Get("/rapor-sumatif/excel-rombel-template", s.reportDownloadClassExcel)
+	api.Post("/rapor-sumatif/excel-rombel-upload", s.reportUploadClassExcel)
 	api.Get("/rapor-sumatif/cp-assignments", s.reportListCPAssignments)
 	api.Put("/rapor-sumatif/cp-assignments/:jenjang", s.reportSetCPAssignment)
 	api.Get("/rapor-sumatif/cp-templates/:jenjang", s.reportCPTemplate)
@@ -596,30 +599,9 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 	}
 	var cpTeacher string
 	if grid.Source == "pending" {
-		owner := grid.Pokjar.UserID
-		classes := reportCPGradeClasses(s.db, k.TahunAjaranID, k.Jenjang)
-		teachers := reportCPTeachers(s.db, classes)
-		switch {
-		case grid.Rombel.ID != "":
-			owner = grid.Rombel.UserID
-			teachers = reportCPRombelTeachers(s.db, k.ID, mp)
-		case grid.Pokjar.ID != "":
-			teachers = reportCPTeachers(s.db, classes.Where("pokjar_id = ?", grid.Pokjar.PokjarID))
-		default:
-			owners, err := loadReportCPSubjectOwners(s.db, k.TahunAjaranID, k.Jenjang)
-			if err != nil {
-				return err
-			}
-			owner = owners.userID(mp)
-		}
-		if owner != "" {
-			var names []string
-			if err = teachers.Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error; err != nil {
-				return err
-			}
-			if len(names) > 0 {
-				cpTeacher = names[0]
-			}
+		cpTeacher, err = reportCPTeacherName(s.db, k, mp, grid)
+		if err != nil {
+			return err
 		}
 	}
 	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "cpPokjarId": grid.Pokjar.PokjarID, "cpPokjarGrade": grid.Pokjar.Jenjang, "cpRombelId": grid.Rombel.KelasID, "cpProtected": grid.Protected, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs, "gradeScale": config.gradeScale(subject)})
@@ -1027,6 +1009,7 @@ func (s *Server) reportSaveDetails(c *fiber.Ctx) error {
 		in.Details.HistoricalAttendance = prev.HistoricalAttendance
 		// A note/identity save, including from older clients, must not erase the recap.
 		in.Details.ManualAttendance = prev.ManualAttendance
+		in.Details.AttendanceFromExcel = prev.AttendanceFromExcel
 		rec.Details = reportJSON(in.Details)
 		rec.Status = "draft"
 		return tx.Save(&rec).Error

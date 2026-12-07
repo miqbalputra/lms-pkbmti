@@ -69,15 +69,16 @@ async function fetchWithToken(
   signal?: AbortSignal,
   extraHeaders?: Record<string, string>,
 ) {
+  const multipart = body instanceof FormData
   return fetch(apiBase + path, {
     method,
     credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
+      ...(!multipart ? { 'Content-Type': 'application/json' } : {}),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(extraHeaders || {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: multipart ? body : body ? JSON.stringify(body) : undefined,
     signal,
   })
 }
@@ -143,7 +144,10 @@ export async function downloadFile(path: string, token: string, fallback: string
   if (!r.ok) {
     if (r.status === 401 && onUnauthorized && !isAuthEndpoint(path)) onUnauthorized()
     const x = await r.json().catch(() => ({}))
-    throw new Error((x as { error?: string; message?: string })?.error || (x as { message?: string })?.message || `Gagal mengunduh (${r.status})`)
+    const error = new Error(x?.error || x?.message || `Gagal mengunduh (${r.status})`) as ApiError
+    error.status = r.status
+    error.payload = x
+    throw error
   }
   const blob = await r.blob()
   const cd = r.headers.get('Content-Disposition') || ''

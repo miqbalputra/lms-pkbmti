@@ -46,10 +46,9 @@ func reportExcelLockState(p ReportPeriod, subjects []ReportSubjectConfig, grids 
 	for _, subject := range subjects {
 		row := reportExcelSubjectCPs{MapelID: subject.MapelID}
 		grid := grids[subject.MapelID]
-		complete := len(grid.CPs) > 0
+		complete := reportExcelCPComplete(grid)
 		for _, cp := range grid.CPs {
 			row.CPs = append(row.CPs, reportCPDefinition{ID: reportExcelCPKey(cp), Label: cp.Label})
-			complete = complete && strings.TrimSpace(cp.Label) != ""
 		}
 		if !complete {
 			state.Missing = append(state.Missing, subject.Name)
@@ -67,6 +66,47 @@ func reportExcelLockState(p ReportPeriod, subjects []ReportSubjectConfig, grids 
 	state.Locked = version != "" && stored == digest
 	state.NeedsRelock = state.NeedsRelock && !state.Locked
 	return state, digest
+}
+
+func reportExcelCPComplete(grid reportCPGrid) bool {
+	if len(grid.CPs) == 0 {
+		return false
+	}
+	for _, cp := range grid.CPs {
+		if strings.TrimSpace(cp.Label) == "" {
+			return false
+		}
+	}
+	return true
+}
+
+func reportCPTeacherName(db *gorm.DB, k Kelas, subject string, grid reportCPGrid) (string, error) {
+	classes := reportCPGradeClasses(db, k.TahunAjaranID, k.Jenjang)
+	teachers := reportCPTeachers(db, classes)
+	var owner string
+	switch {
+	case grid.Rombel.ID != "":
+		owner = grid.Rombel.UserID
+		teachers = reportCPRombelTeachers(db, k.ID, subject)
+	case grid.Pokjar.ID != "":
+		owner = grid.Pokjar.UserID
+		teachers = reportCPTeachers(db, classes.Where("pokjar_id = ?", grid.Pokjar.PokjarID))
+	default:
+		owners, err := loadReportCPSubjectOwners(db, k.TahunAjaranID, k.Jenjang)
+		if err != nil {
+			return "", err
+		}
+		owner = owners.userID(subject)
+	}
+	if owner == "" {
+		return "", nil
+	}
+	var names []string
+	err := teachers.Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error
+	if len(names) == 0 {
+		return "", err
+	}
+	return names[0], err
 }
 
 func reportCPGrids(db *gorm.DB, k Kelas, p ReportPeriod, subjects []ReportSubjectConfig) (map[string]reportCPGrid, error) {

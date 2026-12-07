@@ -34,7 +34,7 @@ export function ReportExcelPanel({ state, isAdmin, readOnly, archived, canWrite,
     {archived ? <p className="text-sm text-muted-foreground">Template pengisian tersedia untuk kelas dan semester aktif.</p> : <>
       <div role="status" className="space-y-1 text-sm">
         {state.locked ? <p className="font-medium">CP semua mapel sudah dikunci admin.</p> : <>
-          <p className="font-medium">{state.needsRelock ? 'Admin perlu mengunci ulang CP semua mapel.' : 'Template tersedia setelah CP semua mapel lengkap dan dikunci admin.'}</p>
+          <p className="font-medium">{state.needsRelock ? 'Admin perlu mengunci ulang CP semua mapel.' : 'Template per mapel tersedia setelah CP semua mapel lengkap dan dikunci admin.'}</p>
           {!!state.missing.length && <p className="text-muted-foreground">CP belum lengkap di {state.missing.join(', ')}.</p>}
           {!state.complete && !state.missing.length && <p className="text-muted-foreground">Tetapkan mata pelajaran rombel terlebih dahulu.</p>}
         </>}
@@ -45,7 +45,7 @@ export function ReportExcelPanel({ state, isAdmin, readOnly, archived, canWrite,
         </Button>}
         <Button variant="outline" disabled={disabled} onClick={() => void onCheck()}>Cek ulang status CP</Button>
       </div>
-      {isAdmin && state.hasLock && <p className="text-sm text-muted-foreground">Membuka kunci membatalkan template yang sudah diunduh. Rapor final dan terbit tetap memakai versi yang tersimpan.</p>}
+      {isAdmin && state.hasLock && <p className="text-sm text-muted-foreground">Membuka kunci membatalkan template per mapel yang sudah diunduh. Rapor final dan terbit tetap memakai versi yang tersimpan.</p>}
       {state.locked && !subject && !readOnly && <p className="text-sm text-muted-foreground">Pilih mapel di atas untuk mengunduh template.</p>}
       {state.locked && subject && !canWrite && !readOnly && <p className="text-sm text-muted-foreground">Template dapat digunakan oleh guru yang memiliki akses mengisi nilai mapel ini.</p>}
       {canUseExcel && <div className="space-y-3 border-t pt-3">

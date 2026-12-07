@@ -33,6 +33,10 @@ func (s *Server) reportResolveAttendance(db *gorm.DB, k Kelas, p ReportPeriod, s
 		}
 		return result, "manual", nil
 	}
+	if details.AttendanceFromExcel && details.ManualAttendance != nil {
+		counts := details.ManualAttendance
+		return ReportAttendance{Sakit: counts.Sakit, Izin: counts.Izin, Alpa: counts.Alpa, Conflicts: []string{}}, "excel", nil
+	}
 	result, err := s.reportAttendance(db, k, p, studentID)
 	return result, "automatic", err
 }
@@ -212,6 +216,7 @@ func (s *Server) reportSaveAttendance(c *fiber.Ctx) error {
 				return fiber.NewError(409, "Rekap historis hasil impor tetap dipertahankan")
 			}
 			details.ManualAttendance = &ReportAttendanceCounts{Sakit: *row.Sakit, Izin: *row.Izin, Alpa: *row.Alpa}
+			details.AttendanceFromExcel = false
 			rec.PeriodID, rec.StudentID, rec.Status, rec.Details = p.ID, row.StudentID, "draft", reportJSON(details)
 			if e = tx.Save(&rec).Error; e != nil {
 				return e
