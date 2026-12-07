@@ -7,19 +7,21 @@ import { Label } from '../components/ui/label'
 import { Select } from '../components/ui/select'
 import { downloadFile, request, type ApiError } from '../lib/api'
 import { advanceGridDraft, applySavedGrid, displayGrid, gridEditText, prepareGridSave, recordNarrativeEdit, recordScoreEdits, type ReportGridConflict, type ReportGridDraft, type ReportGridNarrative, type ReportGridScore, type ReportScoreGrid } from '../lib/report-grid-draft'
-import { automaticReportNarrative } from '../lib/report-narrative'
+import { automaticReportNarrative, type ReportGradeScale } from '../lib/report-narrative'
 import { useReportAutosave } from '../lib/useReportAutosave'
 import { ReportAttendancePanel, type ReportAttendanceActions } from '../components/ReportAttendancePanel'
 import { ReportGradeCPPanel, maxReportCPs, type ReportCPAssignments, type ReportGradeCPActions, type ReportGradeCPEntry } from '../components/ReportGradeCPPanel'
 import { useUnsavedChanges } from '../context/useUnsavedChanges'
 import { ReportWorkflowGuide } from '../components/ReportWorkflowGuide'
 import { ReportExcelPanel, type ReportExcelState } from '../components/ReportExcelPanel'
+import { ReportGradeScalesPanel, type ReportGradeScalesActions } from '../components/ReportGradeScalesPanel'
 import { useNavigate } from 'react-router-dom'
 
 type Student = { id: string; nama: string; nis: string; nisn: string }
 type ClassRow = { id: string; jenjang: number; namaRombel: string; tahunAjaranId: string; waliKelasId?: string; pokjar?: { namaPokjar: string; tipe: string }; tahunAjaran: { id: string; namaTahunAjaran: string; isAktif: boolean } }
 type Subject = { mapelId: string; name: string; group: string }
-type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string }
+type ReportSuggestion = { studentId: string; strength: string; growth?: string }
+type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string; mathGradeScale: ReportGradeScale; otherGradeScale: ReportGradeScale }
 type Period = { id: string; revision: number }
 type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; isAdmin: boolean; excel?: ReportExcelState }
 type PromotionRules = { completion: boolean; nextClass: string; validGrade: boolean }
@@ -39,7 +41,7 @@ const nextReportStatus: Record<string, string | undefined> = { draft: 'ready', r
 const reportStatusActionLabels: Record<string, string> = { ready: 'Siap diperiksa', final: 'Finalkan rapor', published: 'Terbitkan untuk orang tua' }
 const reportPrintKinds = [['rapor', 'rapor', 'draf'], ['cover', 'cover', 'sampul draf'], ['identitas', 'identitas', 'identitas draf'], ['lengkap', 'lengkap', 'draf lengkap']]
 const emptyDetails: Details = { note: '', promotion: '', nextClass: '', extras: [] }
-const emptyGrid: ReportScoreGrid = { period: { id: '', revision: 0 }, cps: [], cpSource: 'pending', scores: [], narratives: [], students: [] }
+const emptyGrid: Omit<ReportScoreGrid, 'gradeScale'> = { period: { id: '', revision: 0 }, cps: [], cpSource: 'pending', scores: [], narratives: [], students: [] }
 
 function validScore(value: number | null) {
   return value === null || Number.isFinite(value) && value >= 0 && value <= 100
@@ -110,8 +112,8 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const [previewName, setPreviewName] = useState('')
   const previewRef = useRef('')
   const [ai, setAI] = useState({ provider: '', model: '', geminiConfigured: false, openaiConfigured: false })
-  const [suggestion, setSuggestion] = useState<{ studentId: string; strength: string; growth: string } | null>(null)
-  const [suggestionQueue, setSuggestionQueue] = useState<{ studentId: string; strength: string; growth: string }[]>([])
+  const [suggestion, setSuggestion] = useState<ReportSuggestion | null>(null)
+  const [suggestionQueue, setSuggestionQueue] = useState<ReportSuggestion[]>([])
   const [aiProgress, setAIProgress] = useState<{ done: number; total: number } | null>(null)
   const aiController = useRef<AbortController | null>(null)
   const [importData, setImportData] = useState<ImportPreview | null>(null)
@@ -123,6 +125,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   tokenRef.current = token
   const attendanceActions = useRef<ReportAttendanceActions | null>(null)
   const gradeCPActions = useRef<ReportGradeCPActions | null>(null)
+  const gradeScalesActions = useRef<ReportGradeScalesActions | null>(null)
   const documentRequest = useRef(0)
   const documentController = useRef<AbortController | null>(null)
   const qs = new URLSearchParams({ kelasId, semester, tahunAjaranId: year }).toString()
@@ -189,7 +192,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   useReportAutosave(!readOnly && !isArchived && !busy && !saveError && (canSaveForm || canSaveAI), editVersion,
     () => saveCurrent(true, canSaveForm && canSaveAI ? 'all' : canSaveForm ? 'form' : 'ai'))
   const saveStatus = saving ? 'Menyimpan perubahan…' : busy ? 'Sedang memproses…'
-    : hasChanges ? saveError ? 'Belum disimpan' : formValidation || aiValidation || (tab === 'presensi' ? 'Ada rekap yang belum tersimpan.' : 'Menunggu simpan otomatis…')
+    : hasChanges ? saveError ? 'Belum disimpan' : formValidation || aiValidation || (tab === 'rentang' ? 'Ada aturan yang belum tersimpan.' : tab === 'presensi' ? 'Ada rekap yang belum tersimpan.' : 'Menunggu simpan otomatis…')
     : saved === 'automatic' ? 'Tersimpan otomatis' : saved ? 'Tersimpan' : 'Belum ada perubahan'
 
   useEffect(() => {
@@ -419,6 +422,12 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
         if (tab === 'nilai') { await saveGrid(version); if (!automatic) toast.success('Nilai dan deskripsi tersimpan.') }
         else if (tab === 'rapor') { await saveDetails(version); if (!automatic) toast.success('Catatan tersimpan') }
         else if (tab === 'pengaturan') { await saveConfig(version); if (!automatic) toast.success('Pengaturan rapor tersimpan') }
+        else if (tab === 'rentang' && gradeScalesActions.current) {
+          const updated = await gradeScalesActions.current.save()
+          invalidateReport()
+          await refreshPeriod().catch(() => undefined)
+          toast.success(`Rentang nilai tersimpan untuk ${updated} rombel`)
+        }
         else if (tab === 'presensi' && attendanceActions.current) await attendanceActions.current.save()
         else if (gradeCPOpen && gradeCPActions.current) await gradeCPActions.current.save()
         else throw new Error('Isian belum siap disimpan')
@@ -437,6 +446,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
       if (tab === 'nilai') await loadGrid()
       else if (tab === 'rapor') await loadDocument()
       else if (tab === 'pengaturan') await refreshPeriod()
+      else if (tab === 'rentang') gradeScalesActions.current?.discard()
       else if (tab === 'presensi') await attendanceActions.current?.discard()
       else if (gradeCPOpen) await gradeCPActions.current?.discard()
     }
@@ -473,16 +483,16 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     changeNarrative(id, { [field]: value })
   }
   function automaticNarrative(id: string) {
-    return automaticReportNarrative(cps, scores.filter(score => score.studentId === id))
+    return grid ? automaticReportNarrative(cps, scores.filter(score => score.studentId === id), grid.gradeScale) : { strength: '', growth: '' }
   }
   async function suggestClass() {
     if (dirty) throw new Error('Simpan perubahan sebelum meminta saran AI')
-    const queue: { studentId: string; strength: string; growth: string }[] = []
+    const queue: ReportSuggestion[] = []
     const targets = students.filter(s => !locked(s.id) && cps.some(cp => scoreValue(s.id, cp.id) !== null))
     const controller = new AbortController(); aiController.current = controller; setAIProgress({ done: 0, total: targets.length })
     for (const student of targets) {
       if (controller.signal.aborted) break
-      try { const result = await request('/rapor-sumatif/ai/suggest?' + qs + '&mapelId=' + mapelId, token, 'POST', { studentId: student.id }, controller.signal); queue.push({ studentId: student.id, strength: result.strength, growth: result.growth }); setAIProgress({ done: queue.length, total: targets.length }) }
+      try { const result = await request('/rapor-sumatif/ai/suggest?' + qs + '&mapelId=' + mapelId, token, 'POST', { studentId: student.id }, controller.signal); queue.push({ studentId: student.id, strength: result.strength, growth: result.growth || undefined }); setAIProgress({ done: queue.length, total: targets.length }) }
       catch (e) { toast.error(e instanceof Error ? e.message : 'Layanan AI gagal'); break }
     }
     aiController.current = null; setAIProgress(null)
@@ -541,7 +551,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   async function suggest(id: string) {
     if (dirty) throw new Error('Simpan perubahan sebelum meminta saran AI')
     const result = await request('/rapor-sumatif/ai/suggest?' + qs + '&mapelId=' + mapelId, token, 'POST', { studentId: id })
-    setSuggestion({ studentId: id, strength: result.strength, growth: result.growth })
+    setSuggestion({ studentId: id, strength: result.strength, growth: result.growth || undefined })
   }
   async function showPDF(kind: string, all = false, version = 0) {
     if (hasChanges) throw new Error('Simpan perubahan sebelum membuka cetakan')
@@ -659,7 +669,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     {kelasId && !config && !periodError && <p role="status" className="text-sm text-muted-foreground">Memuat pengaturan dan data rombel…</p>}
     {periodError && <p role="alert" className="text-sm text-destructive">{periodError} <Button variant="outline" size="sm" onClick={() => setPeriodRetry(v => v + 1)}>Muat ulang periode</Button></p>}
     {config && <>
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Bagian rapor">{[['nilai', 'Nilai & deskripsi'], ...(canReview ? [['rapor', 'Pemeriksaan & cetak'], ['presensi', 'Presensi rapor'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : []), ...(isAdmin ? [['impor', 'Impor workbook']] : [])].map(([id, label]) => <Button key={id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Bagian rapor">{[['nilai', 'Nilai & deskripsi'], ...(canReview ? [['rapor', 'Pemeriksaan & cetak'], ['presensi', 'Presensi rapor'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : []), ...(isAdmin && !readOnly ? [['rentang', 'Rentang nilai'], ['impor', 'Impor workbook']] : [])].map(([id, label]) => <Button key={id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>
       <div role="status" aria-live="polite" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm ${hasChanges ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-primary/20 bg-primary/5'}`}><strong>{saveStatus}</strong>{hasChanges && <Button size="sm" disabled={busy || gridConflicts.length > 0} onClick={() => void saveCurrent().catch(() => {})}>Simpan perubahan</Button>}</div>
       {saveError && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{saveError}</p>}
       {isArchived && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{semesterArchived ? 'Semester ini sudah diarsipkan.' : 'Tahun ajaran ini sudah diarsipkan.'} Nilai, CP, catatan, dan pengaturan hanya dapat dilihat. Admin dapat mengimpor data historis melalui pratinjau.</p>}
@@ -728,7 +738,10 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
         {mapelId && cps.length > 0 && <Card id="report-scores" tabIndex={-1} className="overflow-auto p-3"><p className="mb-3 text-sm text-muted-foreground">Nilai CP <strong className="text-primary">Wajib sebelum finalisasi</strong>. Kolom kosong dapat disimpan sebagai draf; isi 0 hanya jika nilainya memang nol.</p><table className="w-full text-sm"><thead><tr><th className="min-w-44 p-2 text-left">Peserta didik</th>{cps.map((cp, i) => <th key={cp.id || i} className="min-w-24 p-2">CP {i + 1}</th>)}<th className="p-2">Nilai rapor</th><th className="min-w-80 p-2">Deskripsi akhir</th></tr></thead><tbody>{scoreStudents.map((student, ri) => {
           const values = cps.map(cp => scoreValue(student.id, cp.id)).filter((v): v is number => v !== null)
           const savedNarrative = narratives.find(n => n.studentId === student.id)
-          const narrative = savedNarrative || automaticNarrative(student.id)
+          const automatic = automaticNarrative(student.id)
+          const narrative = savedNarrative || automatic
+          const showGrowth = locked(student.id) ? !!savedNarrative?.growth : !!automatic.growth
+          const growth = locked(student.id) || gridDraft.has(student.id) ? narrative.growth : narrative.growth || automatic.growth
           const needsReview = savedNarrative?.reviewedRevision === -1 && !gridDraft.has(student.id)
           const disabled = !canWrite || inputsBusy || isArchived || gridLoading || gridConflicts.length > 0 || locked(student.id)
           return <tr key={student.id} className="border-t align-top"><td className="p-2 font-medium">{student.nama}<div className="text-xs text-muted-foreground">NIS {student.nis}{locked(student.id) ? ' · final' : ''}</div></td>{cps.map((cp, ci) => <td key={ci} className="p-1"><Input aria-required="true" className={scoreValue(student.id, cp.id) === null ? requiredClass + ' bg-amber-50 dark:bg-amber-950/20' : 'border-l-4 border-l-primary/25'} aria-label={`${student.nama} CP ${ci + 1}`} type="number" min="0" max="100" step="0.01" disabled={disabled} value={scoreValue(student.id, cp.id) ?? ''} onChange={e => { if (!e.target.validity.badInput) updateScore(student.id, cp.id, e.target.value) }} onPaste={e => {
@@ -738,7 +751,10 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
             rows.forEach((row, r) => row.split('\t').forEach((cell, c) => { const st = scoreStudents[ri + r], target = cps[ci + c]; if (!st || !target || locked(st.id)) return; const value = cell.trim() === '' ? null : Number(cell.replace(',', '.')); if (value !== null && (!Number.isFinite(value) || value < 0 || value > 100)) { invalid = true; return }; updates.push({ studentId: st.id, cpId: target.id, value }) }))
             if (invalid) { setSaveError('Blok berisi nilai tidak valid. Gunakan angka 0–100; isian sebelumnya tetap ada.'); return }
             if (updates.length) updateScores(updates)
-          }} /></td>)}<td className="p-2 text-center font-semibold">{values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : '—'}<div className="text-xs font-normal">{values.length}/{cps.length} CP</div></td><td className="space-y-2 p-2"><textarea aria-label={'Capaian ' + student.nama} placeholder="Capaian otomatis muncul setelah nilai diisi" className={textClass} disabled={disabled} value={narrative.strength} onChange={e => editNarrative(student.id, 'strength', e.target.value)} /><textarea aria-label={'Penguatan ' + student.nama} placeholder="Penguatan capaian lainnya" className={textClass} disabled={disabled} value={narrative.growth} onChange={e => editNarrative(student.id, 'growth', e.target.value)} />{needsReview && <p className="text-amber-700">Nilai atau CP berubah. Tinjau kembali deskripsi yang tersimpan.</p>}<div className="flex flex-wrap gap-2">{savedNarrative && !disabled && <Button size="sm" variant="outline" aria-label={'Susun ulang deskripsi ' + student.nama} title="Susun ulang deskripsi dari nilai CP." disabled={values.length === 0} onClick={() => { const automatic = automaticNarrative(student.id); editNarrative(student.id, 'strength', automatic.strength); editNarrative(student.id, 'growth', automatic.growth) }}>Susun ulang dari CP</Button>}{canUseAI && !disabled && <Button size="sm" variant="outline" disabled={dirty || values.length === 0} onClick={() => void run(() => suggest(student.id))}>Bantu AI</Button>}{needsReview && !disabled && <Button size="sm" variant="outline" onClick={() => changeNarrative(student.id)}>Tandai ditinjau</Button>}</div></td></tr>
+          }} /></td>)}<td className="p-2 text-center font-semibold">{values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : '—'}<div className="text-xs font-normal">{values.length}/{cps.length} CP</div></td><td className="space-y-2 p-2">
+            <textarea aria-label={'Capaian ' + student.nama} placeholder="Capaian otomatis muncul setelah nilai diisi" className={textClass} disabled={disabled} value={narrative.strength} onChange={e => editNarrative(student.id, 'strength', e.target.value)} />
+            {showGrowth && <textarea aria-label={'Penguatan ' + student.nama} placeholder="Kosongkan untuk memakai deskripsi otomatis" className={textClass} disabled={disabled} value={growth} onChange={e => editNarrative(student.id, 'growth', e.target.value)} />}
+            {needsReview && <p className="text-amber-700">Nilai atau CP berubah. Tinjau kembali deskripsi yang tersimpan.</p>}<div className="flex flex-wrap gap-2">{savedNarrative && !disabled && <Button size="sm" variant="outline" aria-label={'Susun ulang deskripsi ' + student.nama} title="Susun ulang deskripsi dari nilai CP." disabled={values.length === 0} onClick={() => changeNarrative(student.id, automatic)}>Susun ulang dari CP</Button>}{canUseAI && !disabled && <Button size="sm" variant="outline" disabled={dirty || values.length === 0} onClick={() => void run(() => suggest(student.id))}>Bantu AI</Button>}{needsReview && !disabled && <Button size="sm" variant="outline" onClick={() => changeNarrative(student.id)}>Tandai ditinjau</Button>}</div></td></tr>
         })}</tbody></table></Card>}
         {mapelId && cps.length > 0 && !gridLoading && !gridError && <Card className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 p-3">
           <div className="text-sm"><p className="font-semibold">{completedScores} dari {scoreStudents.length} siswa sudah lengkap nilai CP</p>
@@ -766,7 +782,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
           {docLoading && <p role="status" className="rounded-lg border p-4">Memuat nilai dan deskripsi terbaru untuk pemeriksaan…</p>}
           {docError && <div role="alert" className="space-y-2 rounded-lg border border-red-300 p-4 text-sm"><p>{docError}</p><Button variant="outline" disabled={busy} onClick={() => void run(loadDocument)}>Muat ulang pemeriksaan</Button></div>}
           {doc && <Card className="space-y-4 p-4"><div><h3 className="font-bold">{doc.student.nama}</h3><p className="mt-1 text-sm font-semibold text-primary">{statusLabels[reportStatus] || 'Draf'}</p>{record && record.version > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Riwayat versi final · Versi {record.version}</summary><div className="mt-2 flex flex-wrap gap-2">{Array.from({ length: record.version }, (_, i) => <Button key={i} variant="outline" size="sm" disabled={busy || dirty} onClick={() => void run(() => showPDF('rapor', false, i + 1))}>Lihat versi {i + 1}</Button>)}</div></details>}</div>
-            <table className="w-full text-sm"><thead><tr><th className="text-left">Mata pelajaran</th><th>Nilai</th><th className="text-left">Capaian kompetensi</th></tr></thead><tbody>{doc.subjects.map(m => <tr key={m.mapelId} className="border-t"><td className="p-2">{m.name}</td><td className="p-2 text-center">{m.score ?? '—'}{!finalStudent && !m.complete && <div className="whitespace-nowrap text-xs text-amber-700">{m.cpCount ? `${m.filledCpCount ?? 0} dari ${m.cpCount} CP terisi` : 'CP belum lengkap'}</div>}</td><td className="space-y-2 p-2"><p>{m.strength}</p><p>{m.growth}</p>{m.stale && <p className="text-amber-700">Perlu ditinjau</p>}</td></tr>)}</tbody></table>
+            <table className="w-full text-sm"><thead><tr><th className="text-left">Mata pelajaran</th><th>Nilai</th><th className="text-left">Capaian kompetensi</th></tr></thead><tbody>{doc.subjects.map(m => <tr key={m.mapelId} className="border-t"><td className="p-2">{m.name}</td><td className="p-2 text-center">{m.score ?? '—'}{!finalStudent && !m.complete && <div className="whitespace-nowrap text-xs text-amber-700">{m.cpCount ? `${m.filledCpCount ?? 0} dari ${m.cpCount} CP terisi` : 'CP belum lengkap'}</div>}</td><td className="space-y-2 p-2"><p>{m.strength}</p>{m.growth && <p>{m.growth}</p>}{m.stale && <p className="text-amber-700">Perlu ditinjau</p>}</td></tr>)}</tbody></table>
             <p className="text-sm">Ketidakhadiran: Sakit {doc.attendance.sakit} hari · Izin {doc.attendance.izin} hari · Tanpa keterangan {doc.attendance.alpa} hari</p>
             <p className="text-xs text-muted-foreground">Sumber presensi: {['final', 'published'].includes(record?.status || '') ? 'versi rapor yang sudah dibekukan' : doc.attendanceSource === 'manual' ? 'rekap manual dari catatan kertas' : doc.attendanceSource === 'historical' ? 'rekap historis hasil impor Excel' : 'otomatis dari presensi aplikasi'}. {doc.attendanceSource === 'manual' && canManage && !locked(studentId) && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => setTab('presensi')}>Isi / periksa rekap presensi</Button>}</p>
             <fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || locked(studentId)} className="space-y-3"><Label htmlFor="report-note">Catatan wali kelas <span className="text-xs text-muted-foreground">Opsional</span></Label><textarea id="report-note" aria-label="Catatan wali kelas" className={textClass} value={details.note} onChange={e => { setDetails({ ...details, note: e.target.value }); markEdited() }} />
@@ -809,6 +825,9 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
         </>}
       </>}
       {tab === 'leger' && <Card className="space-y-3 overflow-auto p-4"><div className="flex gap-2"><Button disabled={busy} onClick={() => void run(async () => setLedger(await request('/rapor-sumatif/leger?' + qs, token)))}>Muat leger</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('xlsx'))}>Unduh Excel</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('pdf'))}>Unduh PDF</Button></div><table className="w-full text-sm"><thead><tr><th>Nama</th>{config.subjects.map(m => <th key={m.mapelId} className="p-2">{m.name}</th>)}<th>Jumlah</th><th>Peringkat</th></tr></thead><tbody>{ledger.map(row => <tr key={row.student.id} className="border-t"><td className="p-2">{row.student.nama}</td>{row.subjects.map(m => <td key={m.mapelId} className="p-2 text-center">{m.score ?? '—'}</td>)}<td>{row.total ?? '—'}</td><td>{row.rank ?? '—'}</td></tr>)}</tbody></table></Card>}
+      {tab === 'rentang' && isAdmin && !readOnly && <ReportGradeScalesPanel key={qs} token={token} year={year} semester={semester} kelasId={kelasId}
+        busy={busy} disabled={isArchived} dirty={dirty} setDirty={value => { setDirty(value); setSaveError('') }} actionsRef={gradeScalesActions}
+        onSave={() => void saveCurrent(false, 'form').catch(() => {})} />}
       {tab === 'pengaturan' && <>
         <Card id="report-config" tabIndex={-1} className="space-y-4 p-4"><h3 className="font-bold">Identitas dan cetak rapor</h3><p className="text-sm text-muted-foreground">Lembar rapor semester 1 ditandatangani orang tua/wali dan wali kelas. Semester 2 ditambah tanda tangan Kepala PKBM tersendiri di bagian paling akhir tengah, di bawah orang tua/wali dan wali kelas.</p>{settingsLocked && <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pengaturan kelas dikunci</strong><p>Sudah ada rapor final / terbit pada periode ini. Pengaturan digunakan bersama oleh satu kelas. Untuk koreksi, wali kelas atau admin perlu membuka revisi rapor final / terbit yang terkait, disertai alasan.</p><Button variant="outline" disabled={busy} onClick={() => leave(() => { setStudentId(records.find(r => ['final', 'published'].includes(r.status))?.studentId || ''); setTab('rapor') })}>Lihat rapor yang terkunci</Button></div>}<p className="text-sm text-muted-foreground">Kolom bertanda Wajib harus lengkap sebelum finalisasi. Draf pengaturan dapat disimpan bertahap.</p><fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || settingsLocked} className="grid gap-3 sm:grid-cols-2">{[['program', 'Program'], ['phase', 'Fase'], ['city', 'Tempat penetapan'], ['date', 'Tanggal rapor'], ['teacher', 'Nama wali kelas'], ['teacherNip', 'NIP wali kelas'], ['principal', 'Nama kepala PKBM'], ['principalNip', 'NIP kepala PKBM']].map(([key, label]) => { const mandatory = key === 'date' || key === 'teacher' || key === 'principal' && semester === 'Genap'; return <div key={key}><Label htmlFor={'report-config-' + key}>{label} {mandatory ? <span className="text-xs font-semibold text-primary">Wajib</span> : key.endsWith('Nip') ? <span className="text-xs text-muted-foreground">Opsional</span> : null}</Label><Input id={'report-config-' + key} className={mandatory ? requiredClass : undefined} required={mandatory} aria-required={mandatory} aria-label={label} type={key === 'date' ? 'date' : 'text'} value={String(config[key as keyof Config] || '')} onChange={e => { setConfig({ ...config, [key]: e.target.value }); markEdited() }} /></div> })}
           <div><Label>Tanda tangan kepala PKBM (semester 2, opsional, PNG)</Label><Input aria-label="Gambar tanda tangan kepala PKBM" type="file" accept="image/png" onChange={e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 300000) { toast.error('Gambar maksimal 300 KB'); return }; const reader = new FileReader(); const targetScope = qs; reader.onload = () => { if (scopeRef.current !== targetScope || activeTabRef.current !== 'pengaturan') return; setConfig(current => current ? { ...current, principalSignature: String(reader.result) } : current); markEdited() }; reader.readAsDataURL(file) }} />{config.principalSignature && <Button variant="ghost" onClick={() => { setConfig({ ...config, principalSignature: '' }); markEdited() }}>Hapus gambar tanda tangan</Button>}</div><div className="space-y-2 sm:col-span-2"><Label>Urutan dan kelompok mata pelajaran</Label>{config.subjects.map((m, i) => <div key={m.mapelId} className="flex flex-wrap gap-2"><Input className="min-w-56 flex-1" aria-label="Nama cetak mapel" value={m.name} onChange={e => { setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, name: e.target.value } : v) }); markEdited() }} /><Select className="w-48" value={m.group} onChange={e => { setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, group: e.target.value } : v) }); markEdited() }}><option value="umum">Mapel umum</option><option value="pemberdayaan">Pemberdayaan / keterampilan</option></Select><Button variant="outline" disabled={i === 0} onClick={() => { const subjects = [...config.subjects]; [subjects[i - 1], subjects[i]] = [subjects[i], subjects[i - 1]]; setConfig({ ...config, subjects }); markEdited() }}>Naik</Button></div>)}</div>
@@ -826,7 +845,15 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
       </Card>}
     </>}
     </>}
-    {suggestion && <div role="dialog" aria-modal="true" aria-label="Tinjau saran AI" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><Card className="w-full max-w-xl space-y-4 p-5"><p className="text-xs">{suggestionQueue.length + 1} saran menunggu tinjauan</p><h3 className="font-bold">Tinjau saran AI · {students.find(s => s.id === suggestion.studentId)?.nama}</h3><Label>Capaian yang dikuasai</Label><textarea aria-label={"Capaian yang dikuasai"} className={textClass} value={suggestion.strength} onChange={e => setSuggestion({ ...suggestion, strength: e.target.value })} /><Label>Penguatan</Label><textarea aria-label={"Penguatan"} className={textClass} value={suggestion.growth} onChange={e => setSuggestion({ ...suggestion, growth: e.target.value })} /><p className="text-xs text-muted-foreground">Periksa isinya sebelum menerapkan. Deskripsi draf disimpan otomatis setelah diterapkan.</p><div className="flex gap-2"><Button onClick={() => { editNarrative(suggestion.studentId, 'strength', suggestion.strength); editNarrative(suggestion.studentId, 'growth', suggestion.growth); setSuggestion(suggestionQueue[0] || null); setSuggestionQueue(rows => rows.slice(1)) }}>Terapkan pada draf</Button><Button variant="outline" onClick={() => { setSuggestion(null); setSuggestionQueue([]) }}>Batal</Button></div></Card></div>}
+    {suggestion && <div role="dialog" aria-modal="true" aria-label="Tinjau saran AI" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><Card className="w-full max-w-xl space-y-4 p-5">
+      <p className="text-xs">{suggestionQueue.length + 1} saran menunggu tinjauan</p><h3 className="font-bold">Tinjau saran AI · {students.find(s => s.id === suggestion.studentId)?.nama}</h3>
+      <Label>Capaian yang dikuasai</Label><textarea aria-label="Capaian yang dikuasai" className={textClass} value={suggestion.strength} onChange={e => setSuggestion({ ...suggestion, strength: e.target.value })} />
+      {suggestion.growth !== undefined && <><Label>Penguatan</Label><textarea aria-label="Penguatan" className={textClass} value={suggestion.growth} onChange={e => setSuggestion({ ...suggestion, growth: e.target.value })} /></>}
+      <p className="text-xs text-muted-foreground">Periksa isinya sebelum menerapkan. Deskripsi draf disimpan otomatis setelah diterapkan.</p><div className="flex gap-2"><Button onClick={() => {
+        changeNarrative(suggestion.studentId, { strength: suggestion.strength, ...(suggestion.growth === undefined ? {} : { growth: suggestion.growth }) })
+        setSuggestion(suggestionQueue[0] || null); setSuggestionQueue(rows => rows.slice(1))
+      }}>Terapkan pada draf</Button><Button variant="outline" onClick={() => { setSuggestion(null); setSuggestionQueue([]) }}>Batal</Button></div>
+    </Card></div>}
     {previewURL && <div role="dialog" aria-modal="true" aria-label="Pratinjau cetak rapor" className="fixed inset-0 z-50 flex flex-col bg-background p-4"><div className="mb-3 flex items-center gap-3"><strong>{previewName.startsWith('draf-') ? 'Pratinjau draf' : 'Pratinjau PDF'}</strong><a href={previewURL} download={previewName} className="underline">{previewName.startsWith('draf-') ? 'Unduh PDF draf' : 'Unduh PDF'}</a><Button className="ml-auto" variant="outline" onClick={() => setPreviewURL('')}>Tutup</Button></div><iframe title="PDF rapor" src={previewURL} className="w-full flex-1 rounded-lg border" /></div>}
   </div>
 }

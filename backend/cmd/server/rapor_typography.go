@@ -37,9 +37,9 @@ func reportStyledTemplate(t reportTemplate) reportTemplate {
 			}
 		}
 		col, row, _ := excelize.CellNameToCoordinates(cell.Address)
+		subjectRow := row >= 19 && row <= 24 || row >= 26 && row <= 35 || row >= 38 && row <= 41
 		if cell.role == "" {
-			body := row >= 19 && row <= 24 || row >= 26 && row <= 35 || row >= 38 && row <= 41 || row == 44
-			if body {
+			if subjectRow || row == 44 {
 				cell.role = "body"
 				if col >= 14 || row == 44 && col >= 11 {
 					cell.role = "description"
@@ -70,6 +70,9 @@ func reportStyledTemplate(t reportTemplate) reportTemplate {
 		if cell.role == "description" {
 			alignment.Vertical = "top"
 			alignment.Horizontal = "justify"
+			if subjectRow {
+				alignment.Horizontal = "left"
+			}
 		} else {
 			alignment.Vertical = "center"
 		}

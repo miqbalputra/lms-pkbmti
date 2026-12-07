@@ -19,7 +19,7 @@ func TestReportTypographyAndContinuation(t *testing.T) {
 		}
 		if cell.Address == "N19" {
 			found = true
-			if cell.Style.Font.Family != "Arial" || cell.Style.Font.Size != 11 || cell.Style.Alignment.Horizontal != "justify" || reportCellPadding(cell) != 2 {
+			if cell.Style.Font.Family != "Arial" || cell.Style.Font.Size != 11 || cell.Style.Alignment.Horizontal != "left" || reportCellPadding(cell) != 2 {
 				t.Fatal("description typography is inconsistent")
 			}
 		}

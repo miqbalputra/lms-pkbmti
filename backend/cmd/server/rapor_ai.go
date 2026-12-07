@@ -93,7 +93,7 @@ func (s *Server) reportAISuggest(c *fiber.Ctx) error {
 			return err
 		}
 	}
-	strong, growth := reportSelectNarrativeCPs(grid.CPs, scores)
+	strong, growth := reportSelectNarrativeCPs(grid.CPs, scores, subject.gradeScale)
 	if len(strong) == 0 {
 		return fiber.NewError(400, "Lengkapi deskripsi CP yang memiliki nilai sebelum meminta saran AI")
 	}
@@ -119,8 +119,8 @@ type reportAIResult struct {
 
 func reportNarrativeAIPrompt(subject string, grade int, strong, growth []reportNarrativeCP, note string) string {
 	return "Tulis deskripsi rapor berbahasa Indonesia yang singkat, positif, konkret, dan sesuai bukti. CP sama dengan TP. " +
-		"CP sudah dipilih sistem: dari 1–4 CP terisi dipilih masing-masing 1 capaian tertinggi dan terendah; lebih dari 4 dipilih masing-masing 2. " +
-		"Khusus 1 CP terisi hanya ada capaian tertinggi. Gunakan hanya CP terpilih pada bagian yang sesuai, jangan menambah atau mengurangi jumlahnya. " +
+		"CP sudah dipilih sistem: dari 1–4 CP terisi dipilih maksimal 1 per bagian; lebih dari 4 dipilih maksimal 2 per bagian. " +
+		"Daftar capaian terendah hanya memuat CP yang memenuhi ambang peningkatan. Gunakan hanya CP terpilih pada bagian yang sesuai, jangan menambah atau mengurangi jumlahnya. " +
 		"strength wajib diawali tepat dengan \"" + reportStrengthOpening + "\". " +
 		"growth wajib diawali tepat dengan \"" + reportGrowthOpening + "\", tetapi wajib kosong jika daftar capaian terendah kosong. " +
 		"Isi setelah kalimat pembuka diawali huruf kecil. Gunakan kata penghubung serta antar-CP; pertahankan koma dan kata dan di dalam perincian satu CP. " +

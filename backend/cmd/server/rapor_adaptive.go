@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/jung-kurt/gofpdf"
@@ -29,12 +30,59 @@ func reportDescriptionLines(p *gofpdf.Fpdf, t reportTemplate, text string) ([]st
 	return p.SplitText(text, width-2*reportBodyPadding), size * 25.4 / 72 * 1.29
 }
 
+func reportMergeSingleDescriptions(t reportTemplate, values map[string]string) reportTemplate {
+	replacements := map[string]string{}
+	centered := map[string]bool{}
+	for _, row := range reportSubjectRows {
+		if values[fmt.Sprintf("C%d", row)] == "" || strings.TrimSpace(values[fmt.Sprintf("N%d", row+1)]) != "" {
+			continue
+		}
+		address := fmt.Sprintf("N%d", row)
+		replacements[fmt.Sprintf("%s:AD%d", address, row)] = fmt.Sprintf("%s:AD%d", address, row+1)
+		replacements[fmt.Sprintf("N%d:AD%d", row+1, row+1)] = ""
+		centered[address] = true
+	}
+	if len(replacements) == 0 {
+		return t
+	}
+	merges := make([]string, 0, len(t.Merges))
+	for _, merge := range t.Merges {
+		if replacement, ok := replacements[merge]; ok {
+			merge = replacement
+		}
+		if merge != "" {
+			merges = append(merges, merge)
+		}
+	}
+	t.Merges = merges
+	t.Cells = slices.Clone(t.Cells)
+	for i := range t.Cells {
+		cell := &t.Cells[i]
+		if centered[cell.Address] && cell.Style != nil && cell.Style.Alignment != nil {
+			style := *cell.Style
+			alignment := *style.Alignment
+			alignment.Vertical = "center"
+			style.Alignment = &alignment
+			cell.Style = &style
+		}
+	}
+	return t
+}
+
 func reportGrowDescriptions(p *gofpdf.Fpdf, t reportTemplate, values map[string]string) reportTemplate {
 	t.Rows = append([]float64(nil), t.Rows...)
-	for _, row := range []int{19, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 38, 39, 40, 41} {
-		lines, height := reportDescriptionLines(p, t, values[fmt.Sprintf("N%d", row)])
-		required := (float64(len(lines))*height + 2*reportBodyPadding) * 72 / 25.4
-		t.Rows[row-1] = math.Max(t.Rows[row-1], required)
+	for _, first := range reportSubjectRows {
+		for row := first; row <= first+1; row++ {
+			if text := values[fmt.Sprintf("N%d", row)]; strings.TrimSpace(text) != "" {
+				lines, height := reportDescriptionLines(p, t, text)
+				required := (float64(len(lines))*height + 2*reportBodyPadding) * 72 / 25.4
+				available := t.Rows[row-1]
+				if row == first && slices.Contains(t.Merges, fmt.Sprintf("N%d:AD%d", first, first+1)) {
+					available += t.Rows[first]
+				}
+				t.Rows[row-1] += math.Max(0, required-available)
+			}
+		}
 	}
 	reportGrowExtraRows(p, &t, values)
 	if t.styled {
@@ -100,6 +148,7 @@ func reportPageFragment(t reportTemplate, rows []int, values map[string]string, 
 func reportRenderAdaptive(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, from, to, page int) int {
 	t = reportStyledTemplate(t)
 	values := reportValues(d, t.Name)
+	t = reportMergeSingleDescriptions(t, values)
 	if from == 36 {
 		t = reportSignatureTemplate(p, t, d)
 		t = reportExtraTemplate(p, t, d, values)

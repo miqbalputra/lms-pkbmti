@@ -27,25 +27,25 @@ func TestReportCalculation(t *testing.T) {
 		value := v
 		scores = append(scores, ReportScore{CPID: id, Value: &value})
 	}
-	value, a, b, complete := reportCalculate(cps, scores)
+	value, a, b, complete := reportCalculate(cps, scores, reportDefaultOtherScale)
 	if value == nil || *value != 71 || !complete {
 		t.Fatalf("calculation: %v complete %v", value, complete)
 	}
-	if a != reportStrengthOpening+"cP4 serta cP2." || b != reportGrowthOpening+"cP0 serta cP1." {
+	if a != reportStrengthOpening+"cP4 serta cP2." || b != reportGrowthOpening+"cP5." {
 		t.Fatalf("ranking: %q / %q", a, b)
 	}
-	_, _, b, complete = reportCalculate(cps[:2], scores[:1])
+	_, _, b, complete = reportCalculate(cps[:2], scores[:1], reportDefaultOtherScale)
 	if complete || b != "" {
 		t.Fatal("incomplete score set or overlapping growth")
 	}
-	if value, _, _, complete = reportCalculate(cps, nil); value != nil || complete {
+	if value, _, _, complete = reportCalculate(cps, nil, reportDefaultOtherScale); value != nil || complete {
 		t.Fatal("missing values must not become zero")
 	}
 	for i := 0; i < 2; i++ {
 		v := 84.5
 		scores[i].Value = &v
 	}
-	value, _, _, _ = reportCalculate(cps[:2], scores[:2])
+	value, _, _, _ = reportCalculate(cps[:2], scores[:2], reportDefaultOtherScale)
 	if *value != 85 {
 		t.Fatal("half rounding must match Excel")
 	}

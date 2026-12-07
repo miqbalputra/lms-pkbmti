@@ -21,7 +21,11 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 				}
 			}
 			for _, student := range students {
-				for i, value := range []float64{90, 60} {
+				values := []float64{90, 70}
+				if student.ID == students[1].ID {
+					values = []float64{100, 100}
+				}
+				for i, value := range values {
 					v := value
 					if err := s.db.Create(&ReportScore{CPID: cps[i].ID, StudentID: student.ID, Value: &v}).Error; err != nil {
 						t.Fatal(err)
@@ -91,8 +95,14 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 					t.Fatalf("old %s description changed", student.ID)
 				}
 			}
-			var grid struct{ Narratives []ReportNarrative }
+			var grid struct {
+				Narratives []ReportNarrative
+				GradeScale ReportGradeScale
+			}
 			read("/api/rapor-sumatif/grid"+qs, &grid)
+			if grid.GradeScale != reportDefaultOtherScale {
+				t.Fatalf("general subject grade scale: %+v", grid.GradeScale)
+			}
 			if len(grid.Narratives) != 2 {
 				t.Fatalf("grid must retain manual and frozen descriptions: %+v", grid.Narratives)
 			}
@@ -125,7 +135,7 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 			// A score-only save must preserve historical uppercase CP labels and
 			// the saved manual text; the locked student's score remains untouched.
 			newValue := 91.0
-			res, err := makeRequest(app, "PUT", "/api/rapor-sumatif/grid"+qs, token, reportGridInput{Revision: period.Revision, CPs: cps, Scores: []ReportScore{{CPID: cps[0].ID, StudentID: students[0].ID, Value: &newValue}}}, "")
+			res, err := makeRequest(app, "PUT", "/api/rapor-sumatif/grid"+qs, token, reportGridInput{Revision: period.Revision, CPs: cps, Scores: []ReportScore{{CPID: cps[1].ID, StudentID: students[0].ID, Value: &newValue}}}, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -151,6 +161,12 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 			}
 			if savedCP.Label != cps[0].Label || savedNarrative.Strength != manual.Strength || savedNarrative.Growth != manual.Growth || savedRecord.Snapshot != record.Snapshot || savedRevision.Snapshot != record.Snapshot {
 				t.Fatal("score save rewrote old labels, custom text, or frozen history")
+			}
+			var response struct{ Document ReportDocument }
+			read("/api/rapor-sumatif/document/"+students[0].ID+qs, &response)
+			printed := reportValues(response.Document, "CETAK RAPOR")
+			if response.Document.Subjects[0].Growth != "" || printed["N19"] != manual.Strength || printed["N20"] != "" {
+				t.Fatal("draft preview or print still shows growth after all CP scores exceed the limit")
 			}
 		})
 	}

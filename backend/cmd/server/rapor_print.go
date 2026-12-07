@@ -29,6 +29,8 @@ var reportLayout []byte
 //go:embed rapor_assets/fonts/*.ttf
 var reportFonts embed.FS
 
+var reportSubjectRows = [...]int{19, 21, 23, 26, 28, 30, 32, 34, 38, 40}
+
 type reportTemplateCell struct {
 	Address string
 	Text    string
@@ -153,8 +155,7 @@ func reportValues(d ReportDocument, name string) map[string]string {
 			v["C44"] = strings.Join(a, "\n")
 			v["K44"] = strings.Join(b, "\n")
 		}
-		rows := []int{19, 21, 23, 26, 28, 30, 32, 34, 38, 40}
-		for i, r := range rows {
+		for i, r := range reportSubjectRows {
 			for _, col := range []string{"A", "C", "K", "N"} {
 				v[fmt.Sprintf("%s%d", col, r)] = ""
 			}
@@ -518,7 +519,7 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		if wrap {
 			// Pass the original paragraph: inserting hard newlines after each
 			// measured line would prevent MultiCell from justifying it.
-			if cell.role == "description" {
+			if cell.role == "description" && style.Alignment.Horizontal == "justify" {
 				align = "J"
 			}
 			p.MultiCell(w-2*padding, lineHeight, text, "", align, false)

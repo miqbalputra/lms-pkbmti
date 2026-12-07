@@ -1,3 +1,5 @@
+import type { ReportGradeScale } from './report-narrative'
+
 export type ReportGridCP = { id: string; sharedCpId?: string; label: string; urutan: number }
 export type ReportGridScore = { cpId: string; studentId: string; value: number | null }
 export type ReportGridNarrative = { studentId: string; strength: string; growth: string; reviewedRevision?: number }
@@ -11,6 +13,7 @@ export type ReportScoreGrid = {
   cpRombelId?: string
   cpProtected?: boolean
   cpTeacher?: string
+  gradeScale: ReportGradeScale
   scores: ReportGridScore[]
   narratives: ReportGridNarrative[]
   students: { id: string; nama: string; nis: string; nisn: string }[]
@@ -75,7 +78,7 @@ export function recordNarrativeEdit(grid: ReportScoreGrid, draft: ReportGridDraf
   return new Map(draft).set(value.studentId, { kind: 'narrative', studentId: value.studentId, studentName, previous, value, version })
 }
 
-export function displayGrid(grid: ReportScoreGrid, draft: ReportGridDraft) {
+export function displayGrid(grid: Pick<ReportScoreGrid, 'cps' | 'scores' | 'narratives'>, draft: ReportGridDraft) {
   const cps = new Map(grid.cps.map(cp => [cpKey(cp), cp]))
   const scores = new Map(grid.scores.map(score => [scoreKey(score.studentId, score.cpId), score]))
   const narratives = new Map(grid.narratives.map(narrative => [narrative.studentId, narrative]))

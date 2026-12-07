@@ -26,6 +26,7 @@ type ReportPeriod struct {
 	Revision    int    `json:"revision"`
 	Config      string `gorm:"type:text" json:"-"`
 	CPExcelLock string `gorm:"not null;default:''" json:"-"`
+	GradeScales string `gorm:"type:text;not null;default:''" json:"-"`
 }
 type ReportCP struct {
 	Base
@@ -77,9 +78,10 @@ type ReportSettings struct {
 	Model    string `json:"model"`
 }
 type ReportSubjectConfig struct {
-	MapelID string `json:"mapelId"`
-	Name    string `json:"name"`
-	Group   string `json:"group"`
+	MapelID    string `json:"mapelId"`
+	Name       string `json:"name"`
+	Group      string `json:"group"`
+	gradeScale ReportGradeScale
 }
 type ReportConfig struct {
 	Subjects           []ReportSubjectConfig `json:"subjects"`
@@ -95,6 +97,8 @@ type ReportConfig struct {
 	ExtrasEnabled      *bool                 `json:"extrasEnabled,omitempty"`
 	ExtraActivities    []string              `json:"extraActivities,omitempty"`
 	AttendanceMode     string                `json:"attendanceMode,omitempty"`
+	MathGradeScale     *ReportGradeScale     `json:"mathGradeScale,omitempty"`
+	OtherGradeScale    *ReportGradeScale     `json:"otherGradeScale,omitempty"`
 }
 type ReportExtra struct {
 	Name        string `json:"name"`
@@ -149,6 +153,8 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
 	api.Get("/rapor-sumatif/period", s.reportPeriod)
 	api.Put("/rapor-sumatif/config", s.reportSaveConfig)
+	api.Get("/rapor-sumatif/grade-scales", s.reportReadGradeScales)
+	api.Put("/rapor-sumatif/grade-scales", s.reportSaveGradeScales)
 	api.Get("/rapor-sumatif/attendance", s.reportAttendanceGrid)
 	api.Put("/rapor-sumatif/attendance", s.reportSaveAttendance)
 	api.Put("/rapor-sumatif/attendance-mode", s.reportSaveAttendanceMode)
@@ -290,15 +296,22 @@ func (s *Server) reportConfig(db *gorm.DB, k Kelas, p ReportPeriod) (ReportConfi
 		cfg.Teacher = k.WaliKelas.Nama
 	}
 	reportDecode(p.Config, &cfg)
+	scales := p.effectiveGradeScales(cfg)
+	cfg.MathGradeScale, cfg.OtherGradeScale = &scales.Math, &scales.Other
 	{
 		var links []KelasMapel
 		if err := db.Preload("Mapel").Where("kelas_id = ?", k.ID).Order("created_at, id").Find(&links).Error; err != nil {
 			return cfg, err
 		}
+		for i := range cfg.Subjects {
+			cfg.Subjects[i].gradeScale = *cfg.OtherGradeScale
+		}
 		for _, link := range links {
+			scale := cfg.gradeScale(link.Mapel)
 			exists := false
-			for _, mp := range cfg.Subjects {
-				if mp.MapelID == link.MapelID {
+			for i := range cfg.Subjects {
+				if cfg.Subjects[i].MapelID == link.MapelID {
+					cfg.Subjects[i].gradeScale = scale
 					exists = true
 					break
 				}
@@ -310,7 +323,7 @@ func (s *Server) reportConfig(db *gorm.DB, k Kelas, p ReportPeriod) (ReportConfi
 			if strings.Contains(strings.ToLower(link.Mapel.NamaMapel), "pemberdayaan") || strings.EqualFold(link.Mapel.NamaMapel, "Keterampilan") {
 				group = "pemberdayaan"
 			}
-			cfg.Subjects = append(cfg.Subjects, ReportSubjectConfig{link.MapelID, link.Mapel.NamaMapel, group})
+			cfg.Subjects = append(cfg.Subjects, ReportSubjectConfig{MapelID: link.MapelID, Name: link.Mapel.NamaMapel, Group: group, gradeScale: scale})
 		}
 	}
 	sort.SliceStable(cfg.Subjects, func(i, j int) bool {
@@ -358,7 +371,7 @@ func reportUnlocked(tx *gorm.DB, periodID, studentID string) error {
 	}
 	return nil
 }
-func reportCalculate(cps []ReportCP, scores []ReportScore) (*float64, string, string, bool) {
+func reportCalculate(cps []ReportCP, scores []ReportScore, scale ReportGradeScale) (*float64, string, string, bool) {
 	values := map[string]*float64{}
 	for _, v := range scores {
 		values[v.CPID] = v.Value
@@ -375,7 +388,7 @@ func reportCalculate(cps []ReportCP, scores []ReportScore) (*float64, string, st
 		return nil, "", "", false
 	}
 	avg := math.Round(sum / float64(count))
-	a, b := reportAutomaticNarrative(cps, scores)
+	a, b := reportAutomaticNarrative(cps, scores, scale)
 	return &avg, a, b, count == len(cps)
 }
 func (s *Server) reportPeriod(c *fiber.Ctx) error {
@@ -480,10 +493,18 @@ func (s *Server) reportSaveConfig(c *fiber.Ctx) error {
 		if e := reportUnlocked(tx, p.ID, ""); e != nil {
 			return e
 		}
-		// Only the dedicated admin endpoint can change the attendance source.
+		// The dedicated endpoints own the attendance source and grade scales.
 		var previous ReportConfig
 		reportDecode(p.Config, &previous)
 		in.Config.AttendanceMode = previous.AttendanceMode
+		scales := p.effectiveGradeScales(previous)
+		if (in.Config.MathGradeScale != nil && *in.Config.MathGradeScale != scales.Math) || (in.Config.OtherGradeScale != nil && *in.Config.OtherGradeScale != scales.Other) {
+			if c.Locals("role") != "admin" {
+				return fiber.ErrForbidden
+			}
+			return fiber.NewError(400, "Gunakan pengaturan Rentang nilai deskripsi untuk mengubah kategori atau batas nilai")
+		}
+		in.Config.MathGradeScale, in.Config.OtherGradeScale = previous.MathGradeScale, previous.OtherGradeScale
 		return tx.Model(&p).Update("config", reportJSON(in.Config)).Error
 	})
 	if err != nil {
@@ -506,6 +527,14 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 	if err = s.reportAccessMapel(c, k.ID, mp, false); err != nil {
 		return err
 	}
+	var subject MataPelajaran
+	if err = s.db.Select("nama_mapel", "kode_mapel").First(&subject, "id = ?", mp).Error; err != nil {
+		return err
+	}
+	var config ReportConfig
+	reportDecode(p.Config, &config)
+	scales := p.effectiveGradeScales(config)
+	config.MathGradeScale, config.OtherGradeScale = &scales.Math, &scales.Other
 	grid, err := reportEffectiveCPs(s.db, k, p, mp)
 	if err != nil {
 		return err
@@ -593,7 +622,7 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 			}
 		}
 	}
-	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "cpPokjarId": grid.Pokjar.PokjarID, "cpPokjarGrade": grid.Pokjar.Jenjang, "cpRombelId": grid.Rombel.KelasID, "cpProtected": grid.Protected, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs})
+	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "cpPokjarId": grid.Pokjar.PokjarID, "cpPokjarGrade": grid.Pokjar.Jenjang, "cpRombelId": grid.Rombel.KelasID, "cpProtected": grid.Protected, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs, "gradeScale": config.gradeScale(subject)})
 }
 
 // Sumatif grades can be managed by the homeroom tutor for any subject in that class.
@@ -861,11 +890,13 @@ func (s *Server) buildReport(db *gorm.DB, k Kelas, p ReportPeriod, studentID str
 				return d, rec, err
 			}
 		}
-		value, a, b, complete := reportCalculate(grid.CPs, scores)
+		value, a, b, complete := reportCalculate(grid.CPs, scores, mp.gradeScale)
 		stale := false
 		if narrative.ID != "" {
 			a = narrative.Strength
-			b = narrative.Growth
+			if b != "" && narrative.Growth != "" {
+				b = narrative.Growth
+			}
 			stale = narrative.ReviewedRevision < 0
 		}
 		filled := 0
