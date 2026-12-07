@@ -1690,6 +1690,7 @@ func (s *Server) deleteMapel(c *fiber.Ctx) error {
 		{"rekap_nilai_akhirs", &RekapNilaiAkhir{}},
 		{"kelas_mapels", &KelasMapel{}},
 		{"CP khusus Pokjar", &ReportCPPokjar{}},
+		{"CP khusus rombel Pokjar", &ReportCPRombel{}},
 		{"penugasan_guru_mapels", &PenugasanGuruMapel{}},
 		{"temas", &Tema{}},
 		{"jurnal_mengajars", &JurnalMengajar{}},
@@ -1801,6 +1802,7 @@ func (s *Server) deleteTahunAjaran(c *fiber.Ctx) error {
 			{&KalenderEvent{}, "tahun_ajaran_id", "kalender"},
 			{&CatatanRapor{}, "tahun_ajaran_id", "catatan rapor"},
 			{&ReportCPPokjar{}, "tahun_ajaran_id", "CP khusus Pokjar"},
+			{&ReportCPRombel{}, "tahun_ajaran_id", "CP khusus rombel Pokjar"},
 		}
 		for _, ref := range refs {
 			var count int64
@@ -2629,6 +2631,7 @@ func (s *Server) deleteKelas(c *fiber.Ctx) error {
 	}
 	refs := []ref{
 		{&ReportPeriod{}, "rapor sumatif"},
+		{&ReportCPRombel{}, "CP khusus rombel Pokjar"},
 		{&PesertaDidik{}, "peserta didik"},
 		{&Presensi{}, "presensi"},
 		{&RekapNilaiAkhir{}, "rekap nilai akhir"},

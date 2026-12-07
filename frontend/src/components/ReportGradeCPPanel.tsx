@@ -9,19 +9,25 @@ import { Input } from './ui/input'
 import { Label } from './ui/label'
 import { Select } from './ui/select'
 
-type SubjectAssignment = { id: string; namaMapel: string; userId: string; teacherName?: string }
+type Teacher = { id: string; nama: string }
+type SubjectAssignment = { id: string; namaMapel: string; userId: string; teacherName?: string; teachers?: Teacher[] }
+type SemesterOwner = { mapelId: string; semester: string; userId: string; teacherName?: string }
 type Grade = {
   jenjang: number
   subjects: SubjectAssignment[]
-  teachers?: { id: string; nama: string }[]
-  pokjarOwners?: { mapelId: string; semester: string; userId: string; teacherName?: string }[]
+  teachers?: Teacher[]
+  pokjarOwners?: SemesterOwner[]
 }
 type Pokjar = { id: string; nama: string; grades: Grade[] }
+type Rombel = { id: string; nama: string; jenjang: number; subjects: SubjectAssignment[]; owners?: SemesterOwner[] }
+type CPRow = Grade | Rombel
+const rombelScope = 'rombel'
 export type ReportCPAssignments = {
   year: { id: string; namaTahunAjaran: string }
   isAdmin: boolean
   grades: Grade[]
   pokjars?: Pokjar[]
+  rombels?: Rombel[]
   archivedSemesters?: string[]
 }
 type Definition = { id: string; label: string }
@@ -34,20 +40,26 @@ function sameCPs(left: Definition[], right: Definition[]) {
   return left.length === right.length && left.every((cp, index) => cp.id === right[index].id && cp.label.trim() === right[index].label.trim())
 }
 
-function cpSubjects(row: Grade | undefined, semester: string, pokjar: boolean, isAdmin: boolean) {
-  if (!pokjar) return row?.subjects || []
+function cpOwners(row: CPRow | undefined) {
+  return (row && 'id' in row ? row.owners : row?.pokjarOwners) || []
+}
+
+function cpSubjects(row: CPRow | undefined, semester: string, scoped: boolean, isAdmin: boolean) {
+  if (!scoped) return row?.subjects || []
+  const owners = cpOwners(row)
   return row?.subjects.flatMap(subject => {
-    const owner = row.pokjarOwners?.find(item => item.mapelId === subject.id && item.semester === semester)
+    const owner = owners.find(item => item.mapelId === subject.id && item.semester === semester)
     return owner || isAdmin ? [{ ...subject, userId: owner?.userId || '', teacherName: owner?.teacherName }] : []
   }) || []
 }
 
-export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initialSemester, initialPokjar, entry, busy, actionsRef, setBusy, setDirty, leave }: {
+export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initialSemester, initialPokjar, initialRombel, entry, busy, actionsRef, setBusy, setDirty, leave }: {
   token: string
   initialGrade?: number
   initialSubject?: string
   initialSemester: string
   initialPokjar?: string
+  initialRombel?: string
   entry?: ReportGradeCPEntry
   busy: boolean
   actionsRef: MutableRefObject<ReportGradeCPActions | null>
@@ -56,7 +68,8 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
   leave: (action: () => void) => void
 }) {
   const [metadata, setMetadata] = useState<ReportCPAssignments | null>(null)
-  const [pokjarId, setPokjarId] = useState('')
+  const [scopeId, setScopeId] = useState('')
+  const [rombelId, setRombelId] = useState('')
   const [grade, setGrade] = useState('')
   const [teacher, setTeacher] = useState('')
   const [semester, setSemester] = useState(initialSemester)
@@ -76,16 +89,24 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
   const saveInFlight = useRef<Promise<void> | null>(null)
   const tokenRef = useRef(token)
   tokenRef.current = token
-  const pokjar = metadata?.pokjars?.find(row => row.id === pokjarId)
+  const pokjar = metadata?.pokjars?.find(row => row.id === scopeId)
+  const rombelMode = scopeId === rombelScope
+  const rombel = rombelMode ? metadata?.rombels?.find(row => row.id === rombelId) : undefined
+  const scoped = !!pokjar || rombelMode
   const grades = (pokjar ? pokjar.grades : metadata?.grades) || []
-  const selected = grades.find(row => String(row.jenjang) === grade)
-  const subjects = cpSubjects(selected, semester, !!pokjar, !!metadata?.isAdmin)
+  const selectedGrade = grades.find(row => String(row.jenjang) === grade)
+  const selected = rombelMode ? rombel : selectedGrade
+  const subjects = cpSubjects(selected, semester, scoped, !!metadata?.isAdmin)
   const selectedSubject = subjects.find(row => row.id === subject)
-  const assignmentArchived = !!pokjar && !!metadata?.archivedSemesters?.includes(semester)
-  const assignmentActive = !!selected?.pokjarOwners?.some(row => row.mapelId === subject && row.semester === semester)
+  const teachers = rombelMode ? selectedSubject?.teachers : selectedGrade?.teachers
+  const assignmentArchived = scoped && !!metadata?.archivedSemesters?.includes(semester)
+  const assignedInSemester = (id: string) => cpOwners(selected).some(row => row.mapelId === id && row.semester === semester)
+  const assignmentActive = assignedInSemester(subject)
+  const saveCPLabel = rombelMode ? 'Simpan CP khusus rombel' : pokjar ? 'Simpan CP khusus Pokjar' : 'Simpan CP jenjang'
   const year = metadata?.year.id || ''
   const query = new URLSearchParams({ tahunAjaranId: year, semester, mapelId: subject })
   if (pokjar) query.set('pokjarId', pokjar.id)
+  if (rombel) query.set('kelasId', rombel.id)
   const path = metadata && !metadata.isAdmin && year && grade && selectedSubject
     ? `/rapor-sumatif/cp-templates/${grade}?${query}`
     : ''
@@ -95,7 +116,7 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
   const assignmentDirty = !!metadata?.isAdmin && !!selectedSubject && teacher !== selectedSubject.userId
   const cpLocked = !!template?.lockedClasses?.length
   const canAutosaveTemplate = templateDirty && !template?.archived && !cpLocked && !missingDescriptions && !removesSavedCP
-  useReportAutosave(!busy && !error && (assignmentDirty && !pokjar || canAutosaveTemplate), metadata?.isAdmin ? teacher : cps, () => save(true))
+  useReportAutosave(!busy && !error && (assignmentDirty && !scoped || canAutosaveTemplate), metadata?.isAdmin ? teacher : cps, () => save(true))
 
   useEffect(() => {
     const controller = new AbortController()
@@ -103,17 +124,21 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
       .then((data: ReportCPAssignments) => {
         if (controller.signal.aborted) return
         const scope = data.pokjars?.find(item => item.id === initialPokjar) || (!data.isAdmin && !data.grades.length ? data.pokjars?.[0] : undefined)
+        const requestedRombel = data.rombels?.find(item => item.id === initialRombel)
+        const firstRombel = requestedRombel || (!data.isAdmin && !scope && !data.grades.length ? data.rombels?.[0] : undefined)
         const available = scope?.grades || data.grades
         const requestedGrade = available.find(item => item.jenjang === initialGrade)
-        const row = requestedGrade || available[0]
-        const nextSemester = scope && !data.isAdmin && !cpSubjects(row, initialSemester, true, false).length
-          ? row?.pokjarOwners?.[0]?.semester || initialSemester
+        const row = firstRombel || requestedGrade || available[0]
+        const local = !!(firstRombel || scope)
+        const nextSemester = local && !data.isAdmin && !cpSubjects(row, initialSemester, true, false).length
+          ? cpOwners(row)[0]?.semester || initialSemester
           : initialSemester
-        const options = cpSubjects(row, nextSemester, !!scope, data.isAdmin)
-        const mapel = (requestedGrade && options.find(item => item.id === initialSubject)) || (data.isAdmin ? options[0] : undefined)
+        const options = cpSubjects(row, nextSemester, local, data.isAdmin)
+        const mapel = ((requestedRombel || requestedGrade) && options.find(item => item.id === initialSubject)) || (data.isAdmin ? options[0] : undefined)
         if (!mapel && initialEntry.current !== 'other-subject') initialEntry.current = undefined
         setMetadata(data)
-        setPokjarId(scope?.id || '')
+        setScopeId(firstRombel ? rombelScope : scope?.id || '')
+        setRombelId(firstRombel?.id || '')
         setSemester(nextSemester)
         setGrade(String(row?.jenjang || ''))
         setTeacher(mapel?.userId || '')
@@ -121,7 +146,7 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
       })
       .catch(e => { if (!controller.signal.aborted) setError(e.message) })
     return () => controller.abort()
-  }, [initialGrade, initialSubject, initialSemester, initialPokjar, metadataRetry])
+  }, [initialGrade, initialSubject, initialSemester, initialPokjar, initialRombel, metadataRetry])
 
   useEffect(() => {
     if (metadata && initialEntry.current === 'other-subject') {
@@ -139,7 +164,7 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
         const action = initialEntry.current
         initialEntry.current = undefined
         setTemplate(data)
-        if (action === 'add' && !data.archived && data.cps.length < maxReportCPs) {
+        if (action === 'add' && !data.archived && !data.lockedClasses?.length && data.cps.length < maxReportCPs) {
           setCPs([...data.cps, { id: '', label: '' }])
           setFocusCP(data.cps.length)
           setDirty(true)
@@ -166,12 +191,13 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
     })
   }
 
-  function selectRow(row: Grade | undefined, nextSemester: string, nextPokjar: string) {
-    const options = cpSubjects(row, nextSemester, !!nextPokjar, !!metadata?.isAdmin)
+  function selectRow(row: CPRow | undefined, nextSemester: string, nextScope: string) {
+    const options = cpSubjects(row, nextSemester, !!nextScope, !!metadata?.isAdmin)
     const next = options.find(item => item.id === subject) || (metadata?.isAdmin ? options[0] : undefined)
     setGrade(String(row?.jenjang || ''))
     setSemester(nextSemester)
-    setPokjarId(nextPokjar)
+    setScopeId(nextScope)
+    if (row && 'id' in row) setRombelId(row.id)
     setSubject(next?.id || '')
     setTeacher(next?.userId || '')
   }
@@ -201,10 +227,14 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
     try {
       if (metadata?.isAdmin && selected && selectedSubject) {
         await request(`/rapor-sumatif/cp-assignments/${grade}?${query}`, token, 'PUT', { userId: teacher })
-        const teacherName = selected.teachers?.find(row => row.id === teacher)?.nama
-        if (pokjar) {
-          const pokjarOwners = (selected.pokjarOwners || []).filter(row => row.mapelId !== subject || row.semester !== semester)
-          pokjarOwners.push({ mapelId: subject, semester, userId: teacher, teacherName })
+        const teacherName = teachers?.find(row => row.id === teacher)?.nama
+        const owner = { mapelId: subject, semester, userId: teacher, teacherName }
+        if (rombel) {
+          const owners = cpOwners(rombel).filter(row => row.mapelId !== subject || row.semester !== semester)
+          setMetadata({ ...metadata, rombels: metadata.rombels?.map(row => row === rombel ? { ...row, owners: [...owners, owner] } : row) })
+        } else if (pokjar) {
+          const pokjarOwners = cpOwners(selected).filter(row => row.mapelId !== subject || row.semester !== semester)
+          pokjarOwners.push(owner)
           const grades = pokjar.grades.map(row => row === selected ? { ...row, pokjarOwners } : row)
           setMetadata({ ...metadata, pokjars: metadata.pokjars?.map(row => row === pokjar ? { ...row, grades } : row) })
         } else {
@@ -224,7 +254,7 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
         setCPs(next)
         setDirty(!sameCPs(next, data.cps))
         setLastSave(automatic ? 'automatic' : 'manual')
-        if (!automatic) toast.success(pokjar ? `CP khusus ${pokjar.nama} tersimpan` : `CP Kelas ${grade} tersimpan`)
+        if (!automatic) toast.success(rombel ? `CP ${rombel.nama} tersimpan` : pokjar ? `CP khusus ${pokjar.nama} tersimpan` : `CP Kelas ${grade} tersimpan`)
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'CP gagal disimpan')
@@ -251,28 +281,35 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
     </div>
     {error && !template && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
     {!metadata && !error && <p role="status">Memuat penugasan CP…</p>}
-    {metadata && !metadata.grades.length && !metadata.pokjars?.length && <p className="text-sm text-muted-foreground">{metadata.isAdmin ? 'Belum ada jenjang kelas pada tahun ajaran aktif.' : 'Admin belum menugaskan Anda untuk menyusun CP pada tahun ajaran aktif.'}</p>}
-    {!!metadata?.pokjars?.length && <div>
+    {metadata && !metadata.grades.length && !metadata.pokjars?.length && !metadata.rombels?.length && <p className="text-sm text-muted-foreground">{metadata.isAdmin ? 'Belum ada jenjang kelas pada tahun ajaran aktif.' : 'Admin belum menugaskan Anda untuk menyusun CP pada tahun ajaran aktif.'}</p>}
+    {metadata && !!(metadata.pokjars?.length || metadata.rombels?.length) && <div>
       <Label htmlFor="report-cp-pokjar">Cakupan CP</Label>
-      <Select id="report-cp-pokjar" disabled={busy} value={pokjarId} onChange={e => {
-        const next = metadata.pokjars?.find(item => item.id === e.target.value)
-        const options = next?.grades || metadata.grades
-        const row = options.find(item => String(item.jenjang) === grade) || options[0]
-        const nextSemester = next && !metadata.isAdmin && !cpSubjects(row, semester, true, false).length
-          ? row?.pokjarOwners?.[0]?.semester || semester : semester
-        changeSelection(() => selectRow(row, nextSemester, next?.id || ''))
+      <Select id="report-cp-pokjar" disabled={busy} value={scopeId} onChange={e => {
+        const nextScope = e.target.value
+        const nextPokjar = metadata.pokjars?.find(item => item.id === nextScope)
+        const options = nextPokjar?.grades || metadata.grades
+        const row = nextScope === rombelScope ? metadata.rombels?.find(item => item.id === rombelId) || metadata.rombels?.[0]
+          : options.find(item => String(item.jenjang) === grade) || options[0]
+        const nextSemester = nextScope && !metadata.isAdmin && !cpSubjects(row, semester, true, false).length
+          ? cpOwners(row)[0]?.semester || semester : semester
+        changeSelection(() => selectRow(row, nextSemester, nextScope))
       }}>
         {!!metadata.grades.length && <option value="">CP bersama per jenjang</option>}
-        {metadata.pokjars.map(item => <option key={item.id} value={item.id}>CP khusus Pokjar · {item.nama}</option>)}
+        {metadata.pokjars?.map(item => <option key={item.id} value={item.id}>CP khusus Pokjar · {item.nama}</option>)}
+        {!!metadata.rombels?.length && <option value={rombelScope}>CP khusus per rombel Pokjar</option>}
       </Select>
     </div>}
-    {metadata && !!grades.length && <>
+    {metadata && !!(rombelMode ? metadata.rombels?.length : grades.length) && <>
       <div className="grid gap-3 md:grid-cols-3">
-        <div><Label htmlFor="report-cp-grade">Jenjang</Label><Select id="report-cp-grade" disabled={busy} value={grade} onChange={e => {
+        {rombelMode ? <div><Label htmlFor="report-cp-rombel">Rombel Pokjar</Label><Select id="report-cp-rombel" disabled={busy} value={rombelId} onChange={e => {
+          const row = metadata.rombels?.find(item => item.id === e.target.value)
+          const nextSemester = !metadata.isAdmin && !cpSubjects(row, semester, true, false).length ? cpOwners(row)[0]?.semester || semester : semester
+          changeSelection(() => selectRow(row, nextSemester, rombelScope))
+        }}>{metadata.rombels?.map(row => <option key={row.id} value={row.id}>{row.nama}</option>)}</Select></div> : <div><Label htmlFor="report-cp-grade">Jenjang</Label><Select id="report-cp-grade" disabled={busy} value={grade} onChange={e => {
           const row = grades.find(item => String(item.jenjang) === e.target.value)
-          changeSelection(() => selectRow(row, semester, pokjarId))
-        }}>{grades.map(row => <option key={row.jenjang} value={row.jenjang}>Kelas {row.jenjang}</option>)}</Select></div>
-        {(!metadata.isAdmin || pokjar) && <div><Label htmlFor="report-cp-semester">Semester CP</Label><Select id="report-cp-semester" disabled={busy} value={semester} onChange={e => { const value = e.target.value; changeSelection(() => selectRow(selected, value, pokjarId)) }}><option>Ganjil</option><option>Genap</option></Select></div>}
+          changeSelection(() => selectRow(row, semester, scopeId))
+        }}>{grades.map(row => <option key={row.jenjang} value={row.jenjang}>Kelas {row.jenjang}</option>)}</Select></div>}
+        {(!metadata.isAdmin || scoped) && <div><Label htmlFor="report-cp-semester">Semester CP</Label><Select id="report-cp-semester" disabled={busy} value={semester} onChange={e => { const value = e.target.value; changeSelection(() => selectRow(selected, value, scopeId)) }}><option>Ganjil</option><option>Genap</option></Select></div>}
         <div><Label htmlFor="report-cp-subject">Mata pelajaran CP</Label><Select ref={subjectSelect} id="report-cp-subject" disabled={busy || !subjects.length} value={subject} onChange={e => {
           const value = e.target.value
           const mapel = subjects.find(row => row.id === value)
@@ -282,33 +319,33 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
         </Select></div>
         {metadata.isAdmin && <div><Label htmlFor="report-cp-teacher">Guru penyusun CP</Label><Select id="report-cp-teacher" disabled={busy || !selectedSubject || assignmentArchived} value={teacher} onChange={e => { setTeacher(e.target.value); setDirty(e.target.value !== selectedSubject?.userId); setError(''); setLastSave(undefined) }}>
           <option value="">Belum ditugaskan</option>
-          {!!selectedSubject?.userId && !selected?.teachers?.some(row => row.id === selectedSubject.userId) && <option value={selectedSubject.userId} disabled>{selectedSubject.teacherName || 'Guru sebelumnya'} (penugasan lama)</option>}
-          {selected?.teachers?.map(row => <option key={row.id} value={row.id}>{row.nama}</option>)}
+          {!!selectedSubject?.userId && !teachers?.some(row => row.id === selectedSubject.userId) && <option value={selectedSubject.userId} disabled>{selectedSubject.teacherName || 'Guru sebelumnya'} (penugasan lama)</option>}
+          {teachers?.map(row => <option key={row.id} value={row.id}>{row.nama}</option>)}
         </Select></div>}
       </div>
       {metadata.isAdmin && <>
-        <p className="text-sm text-muted-foreground">{pokjar ? 'Pilih guru aktif dari jenjang Pokjar ini. CP khusus berlaku untuk mapel dan semester yang dipilih. Rombel yang sudah punya data tetap memakai CP yang sedang dipakai.' : 'Pilih guru aktif yang mengajar atau menjadi wali kelas di jenjang ini. Penugasan berlaku untuk mata pelajaran yang dipilih di semester Ganjil dan Genap. Saat guru diganti, daftar CP yang tersimpan tersedia bagi guru pengganti.'}</p>
-        {!!selectedSubject && !selected?.teachers?.length && <p className="text-sm text-muted-foreground">Belum ada guru aktif yang mengajar atau menjadi wali kelas di jenjang ini.</p>}
-        {pokjar && assignmentActive && <p className="text-sm text-muted-foreground">CP khusus aktif. Anda dapat mengganti atau melepas guru penyusun. Daftar CP khusus yang sudah tersimpan tetap dipakai.</p>}
-        <Button disabled={busy || !assignmentDirty || assignmentArchived} onClick={() => void save().catch(() => {})}>{pokjar && !assignmentActive ? 'Aktifkan CP khusus Pokjar' : 'Simpan penugasan'}</Button>
-        <p role="status" className="text-sm text-muted-foreground">{assignmentArchived ? 'Semester diarsipkan.' : busy ? 'Menyimpan penugasan…' : assignmentDirty ? 'Perubahan penugasan belum tersimpan.' : lastSave ? 'Penugasan tersimpan.' : !pokjar ? 'Perubahan penugasan disimpan otomatis.' : ''}</p>
+        <p className="text-sm text-muted-foreground">{rombelMode ? 'Pilih wali kelas atau guru mapel yang aktif di rombel ini. Aktifkan CP khusus sebelum rombel mulai memakai sumber CP lain untuk mapel dan semester tersebut.' : pokjar ? 'Pilih guru aktif dari jenjang Pokjar ini. CP khusus berlaku untuk mapel dan semester yang dipilih. Rombel yang sudah punya data tetap memakai CP yang sedang dipakai.' : 'Pilih guru aktif yang mengajar atau menjadi wali kelas di jenjang ini. Penugasan berlaku untuk mata pelajaran yang dipilih di semester Ganjil dan Genap. Saat guru diganti, daftar CP yang tersimpan tersedia bagi guru pengganti.'}</p>
+        {!!selectedSubject && !teachers?.length && <p className="text-sm text-muted-foreground">{rombelMode ? 'Belum ada wali kelas atau guru mapel aktif yang dapat ditugaskan.' : 'Belum ada guru aktif yang mengajar atau menjadi wali kelas di jenjang ini.'}</p>}
+        {scoped && assignmentActive && <p className="text-sm text-muted-foreground">CP khusus aktif. Anda dapat mengganti atau melepas guru penyusun. Daftar CP khusus yang sudah tersimpan tetap dipakai.</p>}
+        <Button disabled={busy || !assignmentDirty || assignmentArchived} onClick={() => void save().catch(() => {})}>{scoped && !assignmentActive ? (rombelMode ? 'Aktifkan CP khusus rombel' : 'Aktifkan CP khusus Pokjar') : 'Simpan penugasan'}</Button>
+        <p role="status" className="text-sm text-muted-foreground">{assignmentArchived ? 'Semester diarsipkan.' : busy ? 'Menyimpan penugasan…' : assignmentDirty ? 'Perubahan penugasan belum tersimpan.' : lastSave ? 'Penugasan tersimpan.' : !scoped ? 'Perubahan penugasan disimpan otomatis.' : ''}</p>
         {!!subjects.length && <section aria-labelledby="report-cp-assignment-list" className="space-y-2 border-t pt-3">
-          <h4 id="report-cp-assignment-list" className="font-semibold">Daftar penugasan Kelas {grade}</h4>
+          <h4 id="report-cp-assignment-list" className="font-semibold">Daftar penugasan {rombel?.nama || `Kelas ${grade}`}</h4>
           <dl className="divide-y text-sm">{subjects.map(mapel => <div key={mapel.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2">
             <dt className="font-medium">{mapel.namaMapel}</dt>
-            <dd className="text-muted-foreground">{mapel.teacherName || (mapel.userId ? 'Guru sebelumnya' : pokjar && !selected?.pokjarOwners?.some(row => row.mapelId === mapel.id && row.semester === semester) ? 'CP bersama per jenjang' : 'Belum ditugaskan')}</dd>
+            <dd className="text-muted-foreground">{mapel.teacherName || (mapel.userId ? 'Guru sebelumnya' : scoped && !assignedInSemester(mapel.id) ? (rombelMode ? 'Mengikuti CP yang berlaku' : 'CP bersama per jenjang') : 'Belum ditugaskan')}</dd>
           </div>)}</dl>
         </section>}
       </>}
       {metadata.isAdmin && !selected?.subjects.length && <p className="text-sm text-muted-foreground">Tambahkan mata pelajaran pada rombel jenjang ini untuk mengatur penugasannya.</p>}
       {!metadata.isAdmin && !!subjects.length && !subject && <p className="rounded-lg border bg-muted/40 p-3 text-sm">Pilih <strong>Mata pelajaran CP</strong> untuk menambah atau mengedit daftar CP mapel tersebut.</p>}
-      {!metadata.isAdmin && pokjar && !subjects.length && <p className="text-sm text-muted-foreground">Belum ada penugasan CP khusus di jenjang dan semester ini.</p>}
+      {!metadata.isAdmin && scoped && !subjects.length && <p className="text-sm text-muted-foreground">Belum ada penugasan CP khusus untuk pilihan ini.</p>}
     </>}
     {path && !template && !error && <p role="status">Memuat daftar CP…</p>}
     {template && <section className="space-y-3 border-t pt-4" aria-labelledby="report-grade-cp-list-title">
       <div>
         <h4 id="report-grade-cp-list-title" className="font-semibold">Daftar CP {selectedSubject?.namaMapel}</h4>
-        <p className="mt-1 text-sm text-muted-foreground">Kelas {grade} · Semester {semester}{pokjar ? ` · ${pokjar.nama}. Daftar ini dipakai oleh rombel yang menggunakan CP khusus untuk mapel ini.` : '. Daftar CP dipakai bersama oleh rombel satu jenjang yang memakai CP bersama.'}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{rombel?.nama || `Kelas ${grade}`} · Semester {semester}{rombel ? '. Daftar ini dipakai khusus di rombel yang dipilih.' : pokjar ? ` · ${pokjar.nama}. Daftar ini dipakai oleh rombel yang menggunakan CP khusus untuk mapel ini.` : '. Daftar CP dipakai bersama oleh rombel satu jenjang yang memakai CP bersama.'}</p>
       </div>
       {template.archived && <p role="status" className="text-sm text-muted-foreground">Semester diarsipkan. Daftar CP hanya dapat dilihat.</p>}
       {cpLocked && <p role="status" className="rounded-lg bg-muted/40 p-3 text-sm">CP dikunci untuk {template.lockedClasses?.join(', ')}. Minta admin membuka kunci sebelum memperbarui CP.</p>}
@@ -320,13 +357,13 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
       {!template.archived && !cpLocked && <>
         <div className="flex flex-wrap gap-2">
           {cps.length < maxReportCPs && <Button variant="outline" disabled={busy} onClick={addCP}>Tambah CP {cps.length + 1}</Button>}
-          <Button disabled={busy || !templateDirty || missingDescriptions} onClick={() => void save().catch(() => {})}>{pokjar ? 'Simpan CP khusus Pokjar' : 'Simpan CP jenjang'}</Button>
+          <Button disabled={busy || !templateDirty || missingDescriptions} onClick={() => void save().catch(() => {})}>{saveCPLabel}</Button>
         </div>
         {cps.length >= maxReportCPs && <p className="text-sm text-muted-foreground">Daftar mencapai batas {maxReportCPs} CP.</p>}
         {error ? <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">CP belum tersimpan. {error}</p>
           : <p role="status" className="text-sm text-muted-foreground">{busy ? 'Menyimpan CP…'
             : templateDirty && missingDescriptions ? 'Isi deskripsi setiap CP sebelum menyimpan.'
-            : templateDirty && removesSavedCP ? `Klik ${pokjar ? 'Simpan CP khusus Pokjar' : 'Simpan CP jenjang'} untuk menghapus CP dari daftar.`
+            : templateDirty && removesSavedCP ? `Klik ${saveCPLabel} untuk menghapus CP dari daftar.`
             : templateDirty ? 'Menunggu simpan otomatis…'
             : lastSave === 'automatic' ? 'Tersimpan otomatis.'
             : lastSave === 'manual' ? 'CP tersimpan.'

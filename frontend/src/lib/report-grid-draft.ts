@@ -5,9 +5,10 @@ export type ReportGridPeriod = { id: string; revision: number }
 export type ReportScoreGrid = {
   period: ReportGridPeriod
   cps: ReportGridCP[]
-  cpSource: 'legacy' | 'shared' | 'pokjar' | 'pending'
+  cpSource: 'legacy' | 'shared' | 'pokjar' | 'rombel' | 'pending'
   cpPokjarId?: string
   cpPokjarGrade?: number
+  cpRombelId?: string
   cpProtected?: boolean
   cpTeacher?: string
   scores: ReportGridScore[]

@@ -373,18 +373,18 @@ func (s *Server) reportImportConfirm(c *fiber.Ctx) error {
 			if existing > 0 {
 				return fiber.NewError(409, sub.Name+": sudah ada CP; impor tidak menimpa data")
 			}
-			set, definitions, _, e := reportClassCPDefinitions(tx, k, p, mp)
+			source, definitions, e := reportClassCPDefinitions(tx, k, p, mp)
 			if e != nil {
 				return e
 			}
-			if len(definitions) == 0 && (!archived || set.ID != "") && len(sub.Labels) > 0 {
+			if len(definitions) == 0 && (!archived || source.Pokjar.ID != "" || source.Rombel.ID != "") && len(sub.Labels) > 0 {
 				return fiber.NewError(409, sub.Name+": minta guru yang ditugaskan menyimpan CP sebelum impor")
 			}
 			if len(definitions) > 0 && len(sub.Labels) != len(definitions) {
 				return fiber.NewError(409, sub.Name+": daftar CP workbook harus sesuai dengan CP yang dipakai rombel")
 			}
 			if len(sub.Labels) > 0 {
-				if e = reportBindCPPokjar(tx, p.ID, mp, set.ID); e != nil {
+				if e = reportBindCPPokjar(tx, p.ID, mp, source.Pokjar.ID); e != nil {
 					return e
 				}
 			}

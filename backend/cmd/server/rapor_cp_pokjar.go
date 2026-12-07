@@ -57,7 +57,8 @@ func reportCPExistingPeriods(db *gorm.DB, subject string) *gorm.DB {
 func reportCPTemplatePeriods(db *gorm.DB, year string, grade int, semester, subject string, set ReportCPPokjar) *gorm.DB {
 	links := db.Model(&KelasMapel{}).Select("kelas_id").Where("mapel_id = ?", subject)
 	classes := reportCPGradeClasses(db, year, grade).Where("id IN (?)", links)
-	periods := db.Model(&ReportPeriod{}).Where("tahun_ajaran_id = ? AND semester = ?", year, semester)
+	rombels := reportCPRombelQuery(db, year, semester, subject).Select("kelas_id")
+	periods := db.Model(&ReportPeriod{}).Where("tahun_ajaran_id = ? AND semester = ? AND kelas_id NOT IN (?)", year, semester, rombels)
 	bindings := db.Model(&ReportCPPokjarBinding{}).Select("period_id").Where("mapel_id = ?", subject)
 	existing := reportCPExistingPeriods(db, subject)
 	if set.ID != "" {
@@ -71,7 +72,7 @@ func reportCPTemplatePeriods(db *gorm.DB, year string, grade int, semester, subj
 	return periods.Where("kelas_id IN (?) AND id NOT IN (?) AND (kelas_id IN (?) OR id IN (?) OR id IN (?))", classes, custom, sharedClasses, protected, existing)
 }
 
-func reportClassCPDefinitions(db *gorm.DB, k Kelas, p ReportPeriod, subject string) (ReportCPPokjar, []reportCPDefinition, bool, error) {
+func reportGradeCPDefinitions(db *gorm.DB, k Kelas, p ReportPeriod, subject string) (ReportCPPokjar, []reportCPDefinition, bool, error) {
 	var set ReportCPPokjar
 	if p.ID != "" {
 		var binding ReportCPPokjarBinding
@@ -130,7 +131,8 @@ func reportBindCPPokjar(db *gorm.DB, period, subject, setID string) error {
 }
 
 func reportPreserveSharedCPs(db *gorm.DB, set ReportCPPokjar) error {
-	classes := reportCPGradeClasses(db, set.TahunAjaranID, set.Jenjang).Where("pokjar_id = ?", set.PokjarID)
+	rombels := reportCPRombelQuery(db, set.TahunAjaranID, set.Semester, set.MapelID).Select("kelas_id")
+	classes := reportCPGradeClasses(db, set.TahunAjaranID, set.Jenjang).Where("pokjar_id = ? AND id NOT IN (?)", set.PokjarID, rombels)
 	var periods []string
 	if err := reportCPExistingPeriods(db, set.MapelID).Where("kelas_id IN (?) AND tahun_ajaran_id = ? AND semester = ?", classes, set.TahunAjaranID, set.Semester).Pluck("id", &periods).Error; err != nil {
 		return err

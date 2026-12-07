@@ -62,8 +62,11 @@ func reportCPGradeTeachers(db *gorm.DB, year string, grade int) *gorm.DB {
 func reportCPTeachers(db *gorm.DB, classes *gorm.DB) *gorm.DB {
 	homeroom := db.Model(&Kelas{}).Select("wali_kelas_id").Where("id IN (?)", classes)
 	teaching := db.Model(&PenugasanGuruMapel{}).Select("tutor_id").Where("kelas_id IN (?)", classes)
-	return db.Model(&User{}).Joins("JOIN tutors ON tutors.id = users.tutor_id").
-		Where("users.role = ? AND users.is_active = ? AND (users.tutor_id IN (?) OR users.tutor_id IN (?))", "guru", true, homeroom, teaching)
+	return reportCPTeacherAccounts(db).Where("users.tutor_id IN (?) OR users.tutor_id IN (?)", homeroom, teaching)
+}
+
+func reportCPTeacherAccounts(db *gorm.DB) *gorm.DB {
+	return db.Model(&User{}).Joins("JOIN tutors ON tutors.id = users.tutor_id").Where("users.role = ? AND users.is_active = ?", "guru", true)
 }
 
 type reportCPSubjectOwners struct {
@@ -123,6 +126,7 @@ func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 	var year TahunAjaran
 	grades := []reportCPGradeRow{}
 	pokjars := []reportCPPokjarMenu{}
+	rombels := []reportCPRombelMenu{}
 	archived := []string{}
 	err := s.db.Where("is_aktif = ?", true).First(&year).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -173,11 +177,15 @@ func (s *Server) reportListCPAssignments(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
+		rombels, err = reportCPRombelMenus(s.db, year.ID, role, c.Locals("userID").(string))
+		if err != nil {
+			return err
+		}
 		if err = s.db.Model(&Semester{}).Where("tahun_ajaran_id = ? AND is_archived = ?", year.ID, true).Pluck("nama_semester", &archived).Error; err != nil {
 			return err
 		}
 	}
-	return c.JSON(fiber.Map{"year": year, "isAdmin": role == "admin", "grades": grades, "pokjars": pokjars, "archivedSemesters": archived})
+	return c.JSON(fiber.Map{"year": year, "isAdmin": role == "admin", "grades": grades, "pokjars": pokjars, "rombels": rombels, "archivedSemesters": archived})
 }
 
 func (s *Server) reportCPGrade(c *fiber.Ctx) (string, int, error) {
@@ -206,6 +214,9 @@ func (s *Server) reportSetCPAssignment(c *fiber.Ctx) error {
 	}
 	if subject == "" || c.BodyParser(&in) != nil || in.UserID == nil {
 		return fiber.ErrBadRequest
+	}
+	if c.Query("kelasId") != "" {
+		return s.reportSetCPRombelAssignment(c, year, grade, *in.UserID)
 	}
 	if c.Query("pokjarId") != "" {
 		return s.reportSetCPPokjarAssignment(c, year, grade, *in.UserID)
@@ -283,6 +294,9 @@ func (s *Server) reportCPTemplate(c *fiber.Ctx) error {
 	year, grade, err := s.reportCPGrade(c)
 	if err != nil {
 		return err
+	}
+	if c.Query("kelasId") != "" {
+		return s.reportCPRombelTemplate(c, year, grade)
 	}
 	if c.Query("pokjarId") != "" {
 		return s.reportCPPokjarTemplate(c, year, grade)
@@ -480,10 +494,9 @@ func reportAdoptMatchingCPs(db *gorm.DB, periods *gorm.DB, subject string, defs 
 }
 
 type reportCPGrid struct {
-	CPs       []ReportCP
-	Source    string
-	Pokjar    ReportCPPokjar
-	Protected bool
+	reportClassCPSource
+	CPs    []ReportCP
+	Source string
 }
 
 func lockReportCPGrade(db *gorm.DB, year string, grade int) error {
@@ -515,14 +528,18 @@ func reportEffectiveCPs(db *gorm.DB, k Kelas, p ReportPeriod, subject string) (r
 		grid.Source = "legacy"
 		return grid, nil
 	}
-	set, defs, protected, err := reportClassCPDefinitions(db, k, p, subject)
-	grid.Pokjar, grid.Protected = set, protected
+	source, defs, err := reportClassCPDefinitions(db, k, p, subject)
+	grid.reportClassCPSource = source
 	if err != nil || len(defs) == 0 {
 		return grid, err
 	}
-	grid.Source = "shared"
-	if set.ID != "" {
+	switch {
+	case grid.Rombel.ID != "":
+		grid.Source = "rombel"
+	case grid.Pokjar.ID != "":
 		grid.Source = "pokjar"
+	default:
+		grid.Source = "shared"
 	}
 	for i, def := range defs {
 		cp := mapped[def.ID]

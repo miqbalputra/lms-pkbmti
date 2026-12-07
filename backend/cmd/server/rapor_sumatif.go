@@ -143,7 +143,7 @@ type ReportDocument struct {
 }
 
 func reportModels() []interface{} {
-	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}}
+	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}}
 }
 func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
@@ -569,18 +569,23 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 	if grid.Source == "pending" {
 		owner := grid.Pokjar.UserID
 		classes := reportCPGradeClasses(s.db, k.TahunAjaranID, k.Jenjang)
-		if grid.Pokjar.ID == "" {
+		teachers := reportCPTeachers(s.db, classes)
+		switch {
+		case grid.Rombel.ID != "":
+			owner = grid.Rombel.UserID
+			teachers = reportCPRombelTeachers(s.db, k.ID, mp)
+		case grid.Pokjar.ID != "":
+			teachers = reportCPTeachers(s.db, classes.Where("pokjar_id = ?", grid.Pokjar.PokjarID))
+		default:
 			owners, err := loadReportCPSubjectOwners(s.db, k.TahunAjaranID, k.Jenjang)
 			if err != nil {
 				return err
 			}
 			owner = owners.userID(mp)
-		} else {
-			classes = classes.Where("pokjar_id = ?", grid.Pokjar.PokjarID)
 		}
 		if owner != "" {
 			var names []string
-			if err = reportCPTeachers(s.db, classes).Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error; err != nil {
+			if err = teachers.Where("users.id = ?", owner).Pluck("tutors.nama", &names).Error; err != nil {
 				return err
 			}
 			if len(names) > 0 {
@@ -588,7 +593,7 @@ func (s *Server) reportGrid(c *fiber.Ctx) error {
 			}
 		}
 	}
-	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "cpPokjarId": grid.Pokjar.PokjarID, "cpPokjarGrade": grid.Pokjar.Jenjang, "cpProtected": grid.Protected, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs})
+	return c.JSON(fiber.Map{"period": p, "cps": grid.CPs, "cpSource": grid.Source, "cpTeacher": cpTeacher, "cpPokjarId": grid.Pokjar.PokjarID, "cpPokjarGrade": grid.Pokjar.Jenjang, "cpRombelId": grid.Rombel.KelasID, "cpProtected": grid.Protected, "scores": scores, "narratives": narratives, "students": roster, "lockedStudentIds": lockedStudentIDs})
 }
 
 // Sumatif grades can be managed by the homeroom tutor for any subject in that class.
