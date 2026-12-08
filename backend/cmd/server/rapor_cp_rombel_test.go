@@ -47,6 +47,9 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 	}
 	waliA, tokenA := teacher("wali-rombel-a")
 	waliB, tokenB := teacher("wali-rombel-b")
+	withoutMapel := Kelas{Jenjang: center.Jenjang, NamaRombel: "G", PokjarID: pokjar.ID, TahunAjaranID: center.TahunAjaranID, WaliKelasID: waliA.TutorID}
+	create(&withoutMapel)
+	create(&PesertaDidik{KelasID: withoutMapel.ID, Nama: "Siswa rombel G", NIS: "CP-WALI-G", NISN: "CP-WALI-G"})
 	mapelA, tokenMapel := teacher("guru-mapel-rombel-a")
 	mapelLain, _ := teacher("guru-mapel-lain-rombel-a")
 	for _, item := range []struct {
@@ -123,6 +126,7 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 		return out
 	}
 	assign(center, admin, waliA, 400)
+	assign(withoutMapel, admin, waliA, 400)
 	assign(a, tokenA, waliA, 403)
 	assign(a, admin, waliB, 400)
 	assign(a, admin, mapelLain, 400)
@@ -141,7 +145,14 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 	var adminMenu struct{ Rombels []reportCPRombelMenu }
 	call("GET", "/cp-assignments", admin, nil, 200, &adminMenu)
 	foundSubject := false
+	foundWithoutMapel := false
 	for _, rombel := range adminMenu.Rombels {
+		if rombel.ID == withoutMapel.ID {
+			foundWithoutMapel = true
+			if rombel.Subjects == nil || len(rombel.Subjects) != 0 || len(rombel.Owners) != 0 {
+				t.Fatalf("rombel without mapel should have an empty subject list and no owners: %+v", rombel)
+			}
+		}
 		if rombel.ID == a.ID {
 			for _, sub := range rombel.Subjects {
 				if sub.ID == subject.ID {
@@ -155,6 +166,9 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 	}
 	if !foundSubject {
 		t.Fatal("admin menu missing the rombel mapel")
+	}
+	if !foundWithoutMapel {
+		t.Fatal("admin menu missing the rombel without mapel")
 	}
 	templateA := "/cp-templates/1" + scope(a, "Ganjil")
 	templateB := "/cp-templates/1" + scope(b, "Ganjil")

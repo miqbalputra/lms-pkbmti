@@ -121,7 +121,10 @@ func reportCPRombelMenus(db *gorm.DB, year, role, userID string) ([]reportCPRomb
 		if err := teachers.Order("tutors.nama, users.id").Scan(&teacherLinks).Error; err != nil {
 			return nil, err
 		}
-		menu := reportCPRombelMenu{ID: k.ID, Nama: fmt.Sprintf("Kelas %d %s · %s", k.Jenjang, k.NamaRombel, k.Pokjar.NamaPokjar), Jenjang: k.Jenjang}
+		menu := reportCPRombelMenu{
+			ID: k.ID, Nama: fmt.Sprintf("Kelas %d %s · %s", k.Jenjang, k.NamaRombel, k.Pokjar.NamaPokjar),
+			Jenjang: k.Jenjang, Subjects: []reportCPRombelSubject{},
+		}
 		allowed := map[string]bool{}
 		for _, subject := range mapels {
 			record := reportCPRombelSubject{reportCPSubjectRow: reportCPSubjectRow{ID: subject.ID, NamaMapel: subject.NamaMapel}}
@@ -141,6 +144,9 @@ func reportCPRombelMenus(db *gorm.DB, year, role, userID string) ([]reportCPRomb
 			menu.Subjects = append(menu.Subjects, record)
 		}
 		if len(menu.Subjects) == 0 {
+			if role == "admin" {
+				menus = append(menus, menu)
+			}
 			continue
 		}
 		var owners []reportCPPokjarOwner

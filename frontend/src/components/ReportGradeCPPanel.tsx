@@ -337,7 +337,7 @@ export function ReportGradeCPPanel({ token, initialGrade, initialSubject, initia
           </div>)}</dl>
         </section>}
       </>}
-      {metadata.isAdmin && !selected?.subjects.length && <p className="text-sm text-muted-foreground">Tambahkan mata pelajaran pada rombel jenjang ini untuk mengatur penugasannya.</p>}
+      {metadata.isAdmin && !selected?.subjects.length && <p className="text-sm text-muted-foreground">{rombel ? 'Rombel ini belum memiliki mata pelajaran. Tambahkan mapelnya di Mapel per Kelas, lalu kembali ke Penugasan CP.' : 'Tambahkan mata pelajaran pada rombel jenjang ini untuk mengatur penugasannya.'}</p>}
       {!metadata.isAdmin && !!subjects.length && !subject && <p className="rounded-lg border bg-muted/40 p-3 text-sm">Pilih <strong>Mata pelajaran CP</strong> untuk menambah atau mengedit daftar CP mapel tersebut.</p>}
       {!metadata.isAdmin && scoped && !subjects.length && <p className="text-sm text-muted-foreground">Belum ada penugasan CP khusus untuk pilihan ini.</p>}
     </>}
