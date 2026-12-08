@@ -16,9 +16,10 @@ import { ReportWorkflowGuide } from '../components/ReportWorkflowGuide'
 import { ReportExcelPanel, type ReportExcelState } from '../components/ReportExcelPanel'
 import { ReportClassExcelPanel, type ClassExcelResult } from '../components/ReportClassExcelPanel'
 import { ReportGradeScalesPanel, type ReportGradeScalesActions } from '../components/ReportGradeScalesPanel'
+import { StudentIdentitySheet } from '../components/StudentIdentitySheet'
 import { useNavigate } from 'react-router-dom'
 
-type Student = { id: string; nama: string; nis: string; nisn: string }
+type Student = { id: string; nama: string; nis: string; nisn: string; kelasId?: string }
 type ClassRow = { id: string; jenjang: number; namaRombel: string; tahunAjaranId: string; waliKelasId?: string; pokjar?: { namaPokjar: string; tipe: string }; tahunAjaran: { id: string; namaTahunAjaran: string; isAktif: boolean } }
 type Subject = { mapelId: string; name: string; group: string }
 type ReportSuggestion = { studentId: string; strength: string; growth?: string }
@@ -26,7 +27,7 @@ type Config = { subjects: Subject[]; program: string; phase: string; city: strin
 type Period = { id: string; revision: number }
 type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; excel?: ReportExcelState }
 type PromotionRules = { completion: boolean; nextClass: string; validGrade: boolean }
-type Details = { note: string; promotion: string; nextClass: string; extras: { name: string; description: string }[]; identity?: Record<string, string> }
+type Details = { note: string; promotion: string; nextClass: string; extras: { name: string; description: string }[] }
 type DocumentSubject = Subject & { score: number | null; strength: string; growth: string; stale: boolean; complete: boolean; cpCount?: number; filledCpCount?: number }
 type ReportDocument = { student: Student; subjects: DocumentSubject[]; attendance: { sakit: number; izin: number; alpa: number }; attendanceSource?: string; details: Details; issues: string[] }
 type RecordRow = { studentId: string; status: string; version: number }
@@ -71,6 +72,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const [records, setRecords] = useState<RecordRow[]>([])
   const [mapelId, setMapelId] = useState('')
   const [studentId, setStudentId] = useState('')
+  const [identityId, setIdentityId] = useState('')
   const [grid, setGrid] = useState<ReportScoreGrid | null>(null)
   const gridRef = useRef<ReportScoreGrid | null>(null)
   const [gridDraft, setGridDraft] = useState<ReportGridDraft>(new Map())
@@ -387,7 +389,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     }
   }
   async function saveDetails(version: number) {
-    const next: Period = await request('/rapor-sumatif/document/' + studentId + '?' + qs, token, 'PUT', { revision: period.revision, updatePromotion: promotionEdited, details: { note: details.note, promotion: details.promotion, nextClass: details.nextClass, extras: details.extras, identity: details.identity } })
+    const next: Period = await request('/rapor-sumatif/document/' + studentId + '?' + qs, token, 'PUT', { revision: period.revision, updatePromotion: promotionEdited, details: { note: details.note, promotion: details.promotion, nextClass: details.nextClass, extras: details.extras } })
     setPeriod(next); setLedger([])
     setRecords(rows => rows.map(row => row.studentId === studentId ? { ...row, status: 'draft' } : row))
     setRecord(row => row ? { ...row, status: 'draft' } : row)
@@ -797,6 +799,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             {!students.length && <p className="text-sm text-muted-foreground">Belum ada peserta didik di rombel ini.</p>}
             {!!students.length && !studentId && <p className="text-sm text-muted-foreground">Pilih siswa untuk melihat nilai, presensi, dan apa yang perlu dilengkapi.</p>}
             <div className="flex flex-wrap gap-2">
+              {studentId && students.some(student => student.id === studentId && student.kelasId === kelasId) && (
+                <Button variant="outline" aria-haspopup="dialog" disabled={busy || hasChanges} onClick={() => setIdentityId(studentId)}>Buka identitas A4</Button>
+              )}
               {reportPrintKinds.map(([kind, printLabel, draftLabel]) => <Button key={kind} variant="outline" disabled={busy || hasChanges || docLoading || !studentId || !doc} onClick={() => void run(() => showPDF(kind))}>
                 {finalStudent ? 'Cetak ' + printLabel : 'Pratinjau ' + draftLabel}
               </Button>)}
@@ -810,7 +815,6 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             <p className="text-sm">Ketidakhadiran: Sakit {doc.attendance.sakit} hari · Izin {doc.attendance.izin} hari · Tanpa keterangan {doc.attendance.alpa} hari</p>
             <p className="text-xs text-muted-foreground">Sumber presensi: {['final', 'published'].includes(record?.status || '') ? 'versi rapor yang sudah dibekukan' : doc.attendanceSource === 'manual' ? 'rekap manual dari catatan kertas' : doc.attendanceSource === 'historical' ? 'rekap historis hasil impor Excel' : doc.attendanceSource === 'excel' ? 'rekap dari template rapor' : 'otomatis dari presensi aplikasi'}. {doc.attendanceSource === 'manual' && canManage && !locked(studentId) && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => setTab('presensi')}>Isi / periksa rekap presensi</Button>}</p>
             <fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || locked(studentId)} className="space-y-3"><Label htmlFor="report-note">Catatan wali kelas <span className="text-xs text-muted-foreground">Opsional</span></Label><textarea id="report-note" aria-label="Catatan wali kelas" className={textClass} value={details.note} onChange={e => { setDetails({ ...details, note: e.target.value }); markEdited() }} />
-              <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">Identitas untuk lembar cetak</summary><p className="my-2 text-xs text-muted-foreground">Nama, NIS, dan NISN mengikuti master peserta didik. Data pelengkap disimpan pada rapor semester ini.</p><div className="grid gap-3 sm:grid-cols-2">{[['birthPlace', 'Tempat lahir'], ['birthDate', 'Tanggal lahir'], ['religion', 'Agama'], ['phone', 'Telepon'], ['address', 'Alamat'], ['father', 'Nama ayah'], ['mother', 'Nama ibu'], ['fatherJob', 'Pekerjaan ayah'], ['motherJob', 'Pekerjaan ibu'], ['guardian', 'Nama wali'], ['guardianJob', 'Pekerjaan wali'], ['admissionClass', 'Kelas saat diterima'], ['admissionYear', 'Tahun masuk'], ['admissionStatus', 'Status saat diterima']].map(([key, label]) => <div key={key}><Label>{label}</Label><Input aria-label={label} type={key === 'birthDate' ? 'date' : 'text'} value={details.identity?.[key] || ''} onChange={e => { setDetails({ ...details, identity: { ...details.identity, [key]: e.target.value } }); markEdited() }} /></div>)}</div></details>
               {semester === 'Genap' && promotionRules && <div id="report-promotion" tabIndex={-1} className="space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4">
                 <div><Label>{promotionRules.completion ? 'Keputusan kelulusan' : 'Keputusan kenaikan'} <span className="text-xs text-primary">Wajib</span></Label><Select aria-required="true" aria-label={promotionRules.completion ? 'Keputusan kelulusan' : 'Keputusan kenaikan'} value={details.promotion} disabled={!promotionRules.validGrade} onChange={e => { setDetails({ ...details, promotion: e.target.value, nextClass: e.target.value === 'naik' ? promotionRules.nextClass : '' }); setPromotionEdited(true); markEdited() }}>
                   <option value="">Belum ditentukan</option>
@@ -866,6 +870,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       </Card>}
     </>}
     </>}
+    {identityId && <StudentIdentitySheet key={identityId} studentId={identityId} token={token} onClose={() => setIdentityId('')} />}
     {suggestion && <div role="dialog" aria-modal="true" aria-label="Tinjau saran AI" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><Card className="w-full max-w-xl space-y-4 p-5">
       <p className="text-xs">{suggestionQueue.length + 1} saran menunggu tinjauan</p><h3 className="font-bold">Tinjau saran AI · {students.find(s => s.id === suggestion.studentId)?.nama}</h3>
       <Label>Capaian yang dikuasai</Label><textarea aria-label="Capaian yang dikuasai" className={textClass} value={suggestion.strength} onChange={e => setSuggestion({ ...suggestion, strength: e.target.value })} />

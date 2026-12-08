@@ -6,6 +6,7 @@ import { ClassEditor } from './ClassEditor'
 import { ClassHistory } from './ClassHistory'
 import { StudentEditor } from './StudentEditor'
 import { StudentImport } from './StudentImport'
+import { StudentIdentitySheet } from './components/StudentIdentitySheet'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -230,6 +231,7 @@ export function StudentsView({ token, readOnly, user }: { token: string; readOnl
   const [rows, setRows] = useState<Row[]>([])
   const [o, setO] = useState<Options>()
   const [editing, setEditing] = useState<Row>()
+  const [identityId, setIdentityId] = useState('')
   const [importing, setImporting] = useState(false)
   const [deletingRow, setDeletingRow] = useState<Row | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
@@ -260,7 +262,7 @@ export function StudentsView({ token, readOnly, user }: { token: string; readOnl
     <div className="space-y-4">
       <PageToolbar
         title="Data Peserta Didik"
-        description={`${rows.length} peserta didik aktif tercatat.`}
+        description={`${rows.length} peserta didik tercatat. Pilih nama untuk membuka lembar identitas A4.`}
         actions={
           <>
             <Button
@@ -294,6 +296,7 @@ export function StudentsView({ token, readOnly, user }: { token: string; readOnl
       />
       {user?.role === 'guru' && <StudentRosterOrder token={token} />}
       {importing && <StudentImport token={token} close={() => setImporting(false)} done={load} />}
+      {identityId && <StudentIdentitySheet key={identityId} studentId={identityId} token={token} onClose={() => setIdentityId('')} />}
       {editing && o && (
         <StudentEditor
           row={editing.id ? editing : undefined}
@@ -318,7 +321,10 @@ export function StudentsView({ token, readOnly, user }: { token: string; readOnl
             {rows.map((r) => (
               <TableRow key={r.id}>
                 <TableCell>
-                  <div className="font-medium">{String(r.nama)}</div>
+                  <button type="button" aria-haspopup="dialog" onClick={() => setIdentityId(r.id)}
+                    className="min-h-8 rounded text-left font-semibold text-primary underline decoration-primary/40 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2">
+                    {String(r.nama)}
+                  </button>
                   <div className="text-xs text-muted-foreground">{String(r.jenisKelamin)}</div>
                 </TableCell>
                 <TableCell>

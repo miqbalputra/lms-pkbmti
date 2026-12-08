@@ -1,0 +1,133 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/gofiber/fiber/v2"
+)
+
+func TestReportStudentIdentity(t *testing.T) {
+	s, app, admin, class, students, subject := reportFixture(t)
+	student := students[0]
+	wali := User{Username: "wali-identitas", Role: "guru", TutorID: class.WaliKelasID, IsActive: true}
+	tutor := Tutor{Nama: "Tutor Mapel Identitas"}
+	if err := s.db.Create(&tutor).Error; err != nil {
+		t.Fatal(err)
+	}
+	subjectTeacher := User{Username: "mapel-identitas", Role: "guru", TutorID: &tutor.ID, IsActive: true}
+	principal := User{Username: "kepala-identitas", Role: "kepala_sekolah", IsActive: true}
+	tokens := map[string]string{}
+	for _, user := range []*User{&wali, &subjectTeacher, &principal} {
+		if err := s.db.Create(user).Error; err != nil {
+			t.Fatal(err)
+		}
+		token, err := s.token(*user, s.cfg.AccessSecret, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tokens[user.Username] = token
+	}
+	if err := s.db.Create(&PenugasanGuruMapel{TutorID: tutor.ID, KelasID: class.ID, MapelID: subject.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	period := ReportPeriod{ReportScope: ReportScope{class.ID, class.TahunAjaranID, "Ganjil"}}
+	if err := s.db.Create(&period).Error; err != nil {
+		t.Fatal(err)
+	}
+	legacy := ReportRecord{PeriodID: period.ID, StudentID: student.ID, Status: "draft",
+		Details: reportJSON(ReportDetails{Identity: map[string]string{"father": "Nama Lama", "admissionClass": "I (Satu)", "birthPlace": "0"}})}
+	if err := s.db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/peserta-didik/" + student.ID + "/identitas-rapor"
+	call := func(method, url, token string, input interface{}, want int) []byte {
+		t.Helper()
+		res, err := makeRequest(app, method, url, token, input, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		body, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != want {
+			t.Fatalf("%s %s = %d want %d: %s (%v)", method, url, res.StatusCode, want, body, err)
+		}
+		return body
+	}
+	type state struct {
+		Fields                    map[string]string
+		CanEdit, CanEditAdmission bool
+		Revision                  int
+	}
+	read := func(token string) state {
+		t.Helper()
+		var got state
+		if err := json.Unmarshal(call("GET", path, token, nil, 200), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	edit := func(token string, revision int, fields map[string]string, want int) {
+		t.Helper()
+		call("PUT", path, token, fiber.Map{"revision": revision, "fields": fields}, want)
+	}
+	waliToken := tokens[wali.Username]
+	got := read(waliToken)
+	if !got.CanEdit || got.CanEditAdmission || got.Fields["father"] != "Nama Lama" || got.Fields["admissionClass"] != "1" || got.Fields["birthPlace"] != "" {
+		t.Fatalf("unexpected wali identity: %+v", got)
+	}
+	if got := read(tokens[principal.Username]); got.CanEdit || got.CanEditAdmission {
+		t.Fatalf("principal can edit: %+v", got)
+	}
+	call("GET", path, tokens[subjectTeacher.Username], nil, 403)
+	call("GET", path+"?format=pdf", tokens[subjectTeacher.Username], nil, 403)
+	edit(tokens[principal.Username], 0, map[string]string{"father": "Tidak boleh"}, 403)
+	edit(waliToken, 0, map[string]string{"admissionStatus": "Pindahan", "birthPlace": "Tidak tersimpan"}, 403)
+	edit(waliToken, 0, map[string]string{"admissionYear": "2025"}, 403)
+	edit(admin, 0, map[string]string{"admissionStatus": "Pindah"}, 400)
+	edit(admin, 0, map[string]string{"admissionYear": "25/26"}, 400)
+	edit(waliToken, 0, map[string]string{"birthDate": "2019-02-30"}, 400)
+	edit(waliToken, 0, map[string]string{"phone": "nomor tidak valid"}, 400)
+	edit(waliToken, 0, map[string]string{"admissionClass": "13"}, 400)
+	edit(admin, 0, map[string]string{"admissionStatus": "Pindahan", "admissionYear": "2025"}, 200)
+	edit(waliToken, 0, map[string]string{"birthPlace": "Tertimpa"}, 409)
+	edit(waliToken, 1, map[string]string{"birthPlace": "Banjarnegara", "birthDate": "2019-05-15", "gender": "Perempuan", "phone": "081234567890/085123456789", "father": ""}, 200)
+
+	got = read(admin)
+	if got.Revision != 2 || got.Fields["gender"] != "Perempuan" || got.Fields["phone"] != "081234567890 / 085123456789" || got.Fields["admissionYear"] != "2025" || got.Fields["father"] != "" {
+		t.Fatalf("unexpected persisted identity: %+v", got)
+	}
+	docPath := "/api/rapor-sumatif/document/" + student.ID + "?kelasId=" + class.ID
+	call("PUT", docPath+"&semester=Ganjil", waliToken,
+		fiber.Map{"revision": 0, "details": ReportDetails{Identity: map[string]string{"admissionStatus": "Peserta Didik Baru"}}}, 403)
+	var draft struct{ Document ReportDocument }
+	if err := json.Unmarshal(call("GET", docPath+"&semester=Genap", waliToken, nil, 200), &draft); err != nil {
+		t.Fatal(err)
+	}
+	if fields := draft.Document.Details.Identity; fields["birthPlace"] != "Banjarnegara" || fields["admissionStatus"] != "Pindahan" {
+		t.Fatalf("identity missing from next semester: %v", fields)
+	}
+
+	snapshot, _, err := s.buildReport(s.db, class, period, student.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.db.Model(&legacy).Updates(map[string]interface{}{"status": "final", "snapshot": reportJSON(snapshot)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	edit(waliToken, 2, map[string]string{"birthPlace": "Purbalingga"}, 200)
+	final, _, err := s.buildReport(s.db, class, period, student.ID)
+	if err != nil || final.Details.Identity["birthPlace"] != "Banjarnegara" {
+		t.Fatalf("final snapshot changed: %v, %v", final.Details.Identity, err)
+	}
+	pdf := call("GET", path+"?format=pdf", waliToken, nil, 200)
+	a4 := regexp.MustCompile(`/MediaBox\s*\[0(?:\.0+)?\s+0(?:\.0+)?\s+595\.28\s+841\.89\]`)
+	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || !a4.Match(pdf) || bytes.Count(pdf, []byte("/Type /Page\n")) != 1 {
+		t.Fatal("identity is not a one-page A4 PDF")
+	}
+}

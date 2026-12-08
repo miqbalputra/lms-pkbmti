@@ -3626,6 +3626,7 @@ func (s *Server) deleteSiswa(c *fiber.Ctx) error {
 		deleteReference{&NilaiCP{}, "peserta_didik_id", "nilai capaian pembelajaran"},
 		deleteReference{&ReportScore{}, "student_id", "nilai sumatif"},
 		deleteReference{&ReportRecord{}, "student_id", "rapor sumatif"},
+		deleteReference{&StudentReportIdentity{}, "student_id", "identitas rapor"},
 		deleteReference{&ReportNarrative{}, "student_id", "deskripsi rapor sumatif"},
 		deleteReference{&NilaiUM{}, "peserta_didik_id", "nilai ujian mandiri"},
 		deleteReference{&RekapNilaiAkhir{}, "peserta_didik_id", "rekap nilai"},

@@ -105,8 +105,6 @@ type ReportExtra struct {
 	Description string `json:"description"`
 }
 
-var reportIdentityKeys = map[string]bool{"birthPlace": true, "birthDate": true, "phone": true, "address": true, "religion": true, "father": true, "mother": true, "fatherJob": true, "motherJob": true, "guardian": true, "guardianJob": true, "admissionClass": true, "admissionYear": true, "admissionStatus": true}
-
 type ReportAttendance struct {
 	Sakit     int      `json:"sakit"`
 	Izin      int      `json:"izin"`
@@ -148,7 +146,7 @@ type ReportDocument struct {
 }
 
 func reportModels() []interface{} {
-	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}}
+	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}, &StudentReportIdentity{}}
 }
 func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
@@ -180,6 +178,8 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Post("/rapor-sumatif/ai/suggest", limiter.New(limiter.Config{Max: 60, Expiration: time.Minute, KeyGenerator: func(c *fiber.Ctx) string { return fmt.Sprint(c.Locals("userID")) }}), s.reportAISuggest)
 	api.Post("/rapor-sumatif/import/preview", s.reportImportPreview)
 	api.Post("/rapor-sumatif/import/:id/confirm", s.reportImportConfirm)
+	api.Get("/peserta-didik/:id/identitas-rapor", s.studentReportIdentity)
+	api.Put("/peserta-didik/:id/identitas-rapor", s.studentReportIdentity)
 	api.Get("/orang-tua/anak/:id/rapor-terbit", s.reportParent)
 	api.Get("/orang-tua/anak/:id/rapor-terbit/:reportId/print", s.reportParentPrint)
 }
@@ -828,21 +828,9 @@ func (s *Server) buildReport(db *gorm.DB, k Kelas, p ReportPeriod, studentID str
 		return d, rec, err
 	}
 	reportDecode(rec.Details, &d.Details)
-	if d.Details.Identity == nil {
-		d.Details.Identity = map[string]string{}
-	}
-	if d.Student.OrangTuaID != "" {
-		var parent OrangTua
-		err = db.First(&parent, "id = ?", d.Student.OrangTuaID).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return d, rec, err
-		}
-		if d.Details.Identity["father"] == "" {
-			d.Details.Identity["father"] = parent.NamaBapak
-		}
-		if d.Details.Identity["mother"] == "" {
-			d.Details.Identity["mother"] = parent.NamaIbu
-		}
+	d.Details.Identity, _, err = loadStudentReportIdentity(db, d.Student, d.Details.Identity)
+	if err != nil {
+		return d, rec, err
 	}
 	if len(d.Config.Subjects) == 0 {
 		d.Issues = append(d.Issues, "Belum ada mapel kelas")
@@ -979,11 +967,6 @@ func (s *Server) reportSaveDetails(c *fiber.Ctx) error {
 	if len(in.Details.Extras) > 10 || len([]rune(in.Details.Note)) > 2000 {
 		return fiber.ErrBadRequest
 	}
-	for key, value := range in.Details.Identity {
-		if !reportIdentityKeys[key] || len([]rune(value)) > 800 {
-			return fiber.NewError(400, "Identitas rapor tidak valid")
-		}
-	}
 	if err := reportValidateExtras(in.Details.Extras); err != nil {
 		return err
 	}
@@ -1000,6 +983,24 @@ func (s *Server) reportSaveDetails(c *fiber.Ctx) error {
 		}
 		var prev ReportDetails
 		reportDecode(rec.Details, &prev)
+		isAdmin := c.Locals("role") == "admin"
+		for key, value := range in.Details.Identity {
+			if _, ok := reportIdentityLabels[key]; !ok {
+				return fiber.NewError(400, "Kolom identitas tidak dikenal.")
+			}
+			if value == document.Details.Identity[key] {
+				continue
+			}
+			valid, e := validateReportIdentityField(key, value, isAdmin)
+			if e != nil {
+				return e
+			}
+			if prev.Identity == nil {
+				prev.Identity = map[string]string{}
+			}
+			prev.Identity[key] = valid
+		}
+		in.Details.Identity = prev.Identity
 		if e = reportPreparePromotion(k.Jenjang, p.Semester, prev, &in.Details, in.UpdatePromotion); e != nil {
 			return e
 		}

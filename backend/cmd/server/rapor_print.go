@@ -178,22 +178,21 @@ func reportValues(d ReportDocument, name string) map[string]string {
 	} else if name == "CETAK COVER" {
 		v = map[string]string{"A6": d.Config.Program, "B26": strings.ToUpper(d.Student.Nama), "B30": d.Student.NIS, "F30": d.Student.NISN}
 	} else {
-		v = map[string]string{"D4": strings.ToUpper(d.Student.Nama), "D5": d.Student.NIS, "D6": d.Student.NISN, "D7": "", "D8": d.Student.JenisKelamin, "D9": "", "D10": "", "D11": "", "D12": "", "D13": "", "D14": "", "D15": "", "D16": "", "D17": "", "D18": "", "D19": "", "D20": "", "D21": "", "D22": "", "D23": "", "D24": ""}
+		v = map[string]string{"D4": strings.ToUpper(d.Student.Nama), "D5": d.Student.NIS, "D6": d.Student.NISN, "D7": "", "D8": "", "D9": reportIdentityGender(d.Student.JenisKelamin), "D10": "", "D11": "", "D12": "", "D13": "", "D14": reportClassName(d.Class.Jenjang), "D15": "", "D16": "", "D17": "", "D18": "", "D19": "", "D20": "", "D21": "", "D22": "", "D23": "", "D24": ""}
 		if d.Student.TanggalLahir != nil {
 			v["D8"] = reportDate(d.Student.TanggalLahir.Format("2006-01-02"))
 		}
-		v["D7"] = ""
-		v["D9"] = d.Student.JenisKelamin
-		v["D10"] = ""
-		v["D14"] = reportClassName(d.Class.Jenjang)
-		v["D15"] = ""
-		v["D16"] = ""
 		v["D27"] = d.Config.City + ", " + reportDate(d.Config.Date)
 		v["D33"] = d.Config.Principal
-		for key, cell := range map[string]string{"birthPlace": "D7", "birthDate": "D8", "religion": "D10", "phone": "D11", "address": "D12", "admissionClass": "D14", "admissionStatus": "D15", "admissionYear": "D16", "father": "D18", "mother": "D19", "fatherJob": "D21", "motherJob": "D22", "guardian": "D23", "guardianJob": "D24"} {
-			if value := d.Details.Identity[key]; value != "" {
-				if key == "birthDate" {
+		for key, cell := range map[string]string{"birthPlace": "D7", "birthDate": "D8", "gender": "D9", "religion": "D10", "phone": "D11", "address": "D12", "admissionClass": "D14", "admissionStatus": "D15", "admissionYear": "D16", "father": "D18", "mother": "D19", "fatherJob": "D21", "motherJob": "D22", "guardian": "D23", "guardianJob": "D24"} {
+			if value, ok := d.Details.Identity[key]; ok {
+				switch key {
+				case "birthDate":
 					value = reportDate(value)
+				case "admissionClass":
+					if grade, err := strconv.Atoi(value); err == nil && grade >= 1 && grade <= 12 {
+						value = identityClassLabel(grade)
+					}
 				}
 				v[cell] = value
 			}
@@ -433,6 +432,20 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 			vertical = style.Alignment.Vertical
 			wrap = style.Alignment.WrapText
 		}
+		if t.Name == "CETAK IDENTITAS" && col == 4 && (row >= 4 && row <= 24 || row == 27 || row == 33) {
+			availableWidth := w - 2*padding
+			if wrap {
+				for float64(len(p.SplitText(text, availableWidth)))*lineHeight > h-2*padding && fontSize > 6 {
+					fontSize -= 0.5
+					p.SetFont(family, fontStyle, fontSize*scale)
+					lineHeight = fontSize * 25.4 / 72 * 1.29 * scale
+				}
+			} else if textWidth := p.GetStringWidth(text); textWidth > availableWidth {
+				fontSize *= availableWidth / textWidth
+				p.SetFont(family, fontStyle, fontSize*scale)
+				lineHeight = fontSize * 25.4 / 72 * 1.29 * scale
+			}
+		}
 		lines := []string{text}
 		if !wrap && align == "L" {
 			if _, merged := merges[cell.Address]; !merged {
@@ -532,11 +545,11 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.SetDrawColor(0, 0, 0)
 		p.SetLineWidth(.2)
 		x, y := xs[1]+388469.0/36000, ys[27]+104588.0/36000
-		p.Rect(x, y, 687295.0/36000, 887797.0/36000, "")
+		p.Rect(x, y, 30, 40, "")
 		p.SetFont("Arial", "", 9)
 		p.SetTextColor(0, 0, 0)
-		p.SetXY(x, y+7)
-		p.MultiCell(687295.0/36000, 5, "Pas Foto\n\n3 x 4", "", "C", false)
+		p.SetXY(x, y+13)
+		p.MultiCell(30, 5, "Pas Foto\n\n3 x 4", "", "C", false)
 	}
 	if t.Name == "CETAK RAPOR" {
 		if t.signatureRow >= from && t.signatureRow <= to {
