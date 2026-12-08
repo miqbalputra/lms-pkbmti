@@ -396,7 +396,7 @@ function Workspace({
   if (page === 'relasi-orang-tua') return <RelasiOrangTua token={token} readOnly={readOnly} />
   if (page === 'penugasan') return <AssignmentsView token={token} readOnly={readOnly} />
   if (page === 'presensi') return <AttendanceWorkspace token={token} readOnly={attendanceReadOnly} userName={user?.username} />
-  if (page === 'nilai') return <Nilai token={token} readOnly={user.role === 'kepala_sekolah'} />
+  if (page === 'nilai') return <Nilai token={token} readOnly={user.role === 'kepala_sekolah'} isAdmin={user.role === 'admin'} />
   if (page === 'pengaturan-nilai') return readOnly ? <Restricted /> : <PengaturanNilai token={token} />
   if (page === 'buku-kelas') return readOnly ? <Restricted /> : <BukuKelasView token={token} readOnly={readOnly} />
   if (page === 'peminjaman-buku') return user.role === 'guru' ? <PeminjamanBuku token={token} readOnly={false} user={user} /> : <Restricted />

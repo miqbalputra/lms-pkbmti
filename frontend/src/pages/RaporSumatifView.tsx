@@ -24,7 +24,7 @@ type Subject = { mapelId: string; name: string; group: string }
 type ReportSuggestion = { studentId: string; strength: string; growth?: string }
 type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string; mathGradeScale: ReportGradeScale; otherGradeScale: ReportGradeScale }
 type Period = { id: string; revision: number }
-type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; isAdmin: boolean; excel?: ReportExcelState }
+type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; excel?: ReportExcelState }
 type PromotionRules = { completion: boolean; nextClass: string; validGrade: boolean }
 type Details = { note: string; promotion: string; nextClass: string; extras: { name: string; description: string }[]; identity?: Record<string, string> }
 type DocumentSubject = Subject & { score: number | null; strength: string; growth: string; stale: boolean; complete: boolean; cpCount?: number; filledCpCount?: number }
@@ -53,7 +53,7 @@ function validActivityNames(names: string[]) {
   return keys.every(Boolean) && new Set(keys).size === keys.length
 }
 
-export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token: string; readOnly: boolean; nilaiOnly?: boolean }) {
+export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }: { token: string; readOnly: boolean; isAdmin: boolean; nilaiOnly?: boolean }) {
   const navigate = useNavigate()
   const [classes, setClasses] = useState<ClassRow[]>([])
   const [classesLoading, setClassesLoading] = useState(true)
@@ -105,7 +105,6 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const [canManage, setCanManage] = useState(false)
   const [canInput, setCanInput] = useState<string[]>([])
   const [canViewGrid, setCanViewGrid] = useState<string[]>([])
-  const [isAdmin, setIsAdmin] = useState(false)
   const [cpAssignments, setCPAssignments] = useState<ReportCPAssignments | null>(null)
   const [cpAssignmentError, setCPAssignmentError] = useState(false)
   const [cpEntry, setCPEntry] = useState<ReportGradeCPEntry>()
@@ -146,6 +145,8 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
   const viewableSubjects = config?.subjects.filter(m => canViewGrid.includes(m.mapelId) && !canInput.includes(m.mapelId)) || []
   const activeReportYear = !year || years.some(y => y.id === year && y.isAktif)
   const isArchived = semesterArchived || !activeReportYear
+  const canEditGradeScales = isAdmin && !readOnly && !!year
+  const gradeScalesOpen = tab === 'rentang' && canEditGradeScales
   const canUseAI = !!ai.model && (ai.provider === 'gemini' && ai.geminiConfigured || ai.provider === 'openai' && ai.openaiConfigured)
   const settingsLocked = periodConfigLocked || records.some(r => ['final', 'published'].includes(r.status))
   const hasChanges = dirty || aiDirty
@@ -237,7 +238,7 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     setExcel(data.excel)
     setPromotionRules(data.promotionRules)
     setSemesterArchived(!!data.semesterArchived); setPeriodConfigLocked(!!data.configLocked)
-    setCanManage(data.canManage); setCanInput(data.canInput); setIsAdmin(data.isAdmin)
+    setCanManage(data.canManage); setCanInput(data.canInput)
     setCanViewGrid(data.canViewGrid ?? (data.canManage || readOnly ? data.config.subjects.map(m => m.mapelId) : data.canInput))
     if (!data.canManage && !readOnly) setTab(current => current === 'cp' ? current : 'nilai')
   }
@@ -418,15 +419,15 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     setSaving(saveKind)
     setBusy(true); setSaveError('')
     try {
-      if (section !== 'ai' && dirty) {
+      if (section !== 'ai' && (dirty || gradeScalesOpen && section === 'form')) {
         if (formValidation) throw new Error(formValidation)
         if (tab === 'nilai') { await saveGrid(version); if (!automatic) toast.success('Nilai dan deskripsi tersimpan.') }
         else if (tab === 'rapor') { await saveDetails(version); if (!automatic) toast.success('Catatan tersimpan') }
         else if (tab === 'pengaturan') { await saveConfig(version); if (!automatic) toast.success('Pengaturan rapor tersimpan') }
-        else if (tab === 'rentang' && gradeScalesActions.current) {
+        else if (gradeScalesOpen && gradeScalesActions.current) {
           const updated = await gradeScalesActions.current.save()
           invalidateReport()
-          await refreshPeriod().catch(() => undefined)
+          if (kelasId) await refreshPeriod().catch(() => undefined)
           toast.success(`Rentang nilai tersimpan untuk ${updated} rombel`)
         }
         else if (tab === 'presensi' && attendanceActions.current) await attendanceActions.current.save()
@@ -667,11 +668,11 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
       </Button>}
     </div>
     {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? cpPokjarGrade || selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} initialPokjar={activeReportYear ? cpPokjarId : undefined} initialRombel={activeReportYear ? cpRombelId : undefined} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
-    <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />
+    {!gradeScalesOpen && <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />}
     {aiProgress && <div className="flex items-center gap-3 rounded-lg border p-3 text-sm" role="status">Membuat saran AI: {aiProgress.done}/{aiProgress.total} siswa<Button variant="outline" onClick={() => aiController.current?.abort()}>Hentikan</Button></div>}
     <Card id="report-scope" tabIndex={-1} className="grid gap-3 p-4 sm:grid-cols-3">
       <div><Label>Tahun ajaran <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Tahun ajaran rapor" aria-required="true" value={year} disabled={busy || classesLoading} onChange={e => { const value = e.target.value; changeFilter(() => { setYear(value); setKelasId('') }) }}><option value="">Pilih tahun</option>{years.map(y => <option key={y.id} value={y.id}>{y.namaTahunAjaran}{y.isAktif ? '' : ' (arsip)'}</option>)}</Select></div>
-      <div><Label>Kelas <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Kelas rapor" aria-required="true" value={kelasId} disabled={busy || classesLoading || availableClasses.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setKelasId(value)) }}><option value="">Pilih kelas</option>{availableClasses.map(k => <option key={k.id} value={k.id}>{classLabel(k)}</option>)}</Select></div>
+      <div><Label>Kelas {gradeScalesOpen ? <span className="text-xs text-muted-foreground">Opsional</span> : <span className="text-xs text-primary">Wajib</span>}</Label><Select aria-label="Kelas rapor" aria-required={!gradeScalesOpen} value={kelasId} disabled={busy || classesLoading || availableClasses.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setKelasId(value)) }}><option value="">Pilih kelas</option>{availableClasses.map(k => <option key={k.id} value={k.id}>{classLabel(k)}</option>)}</Select></div>
       <div><Label>Semester <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Semester rapor" aria-required="true" value={semester} disabled={busy} onChange={e => { const value = e.target.value; changeFilter(() => setSemester(value)) }}><option>Ganjil</option><option>Genap</option></Select></div>
     </Card>
     {classesLoading && <p role="status" className="text-sm text-muted-foreground">Memuat daftar kelas…</p>}
@@ -679,11 +680,21 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
     {!classesLoading && !classesError && classes.length === 0 && <p className="rounded-lg border bg-muted/50 p-3 text-sm">Belum ada kelas yang tersedia untuk akun ini. Jika Anda bertugas mengisi nilai atau memeriksa rapor, minta admin memeriksa penugasan mapel atau wali kelas.</p>}
     {kelasId && !config && !periodError && <p role="status" className="text-sm text-muted-foreground">Memuat pengaturan dan data rombel…</p>}
     {periodError && <p role="alert" className="text-sm text-destructive">{periodError} <Button variant="outline" size="sm" onClick={() => setPeriodRetry(v => v + 1)}>Muat ulang periode</Button></p>}
-    {config && <>
-      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Bagian rapor">{[['nilai', 'Nilai & deskripsi'], ...(canReview ? [['rapor', 'Pemeriksaan & cetak'], ['presensi', 'Presensi rapor'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : []), ...(isAdmin && !readOnly ? [['rentang', 'Rentang nilai'], ['impor', 'Impor workbook']] : [])].map(([id, label]) => <Button key={id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>
+    {(config || canEditGradeScales) && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Bagian rapor">{[
+      ...(config || gradeScalesOpen ? [['nilai', 'Nilai & deskripsi']] : []),
+      ...(config && canReview ? [['rapor', 'Pemeriksaan & cetak'], ['presensi', 'Presensi rapor'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : []),
+      ...(canEditGradeScales ? [['rentang', 'Rentang nilai']] : []),
+      ...(config && isAdmin && !readOnly ? [['impor', 'Impor workbook']] : []),
+    ].map(([id, label]) => <Button key={id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>}
+    {(config || gradeScalesOpen) && <>
       <div role="status" aria-live="polite" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm ${hasChanges ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-primary/20 bg-primary/5'}`}><strong>{saveStatus}</strong>{hasChanges && <Button size="sm" disabled={busy || gridConflicts.length > 0} onClick={() => void saveCurrent().catch(() => {})}>Simpan perubahan</Button>}</div>
       {saveError && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{saveError}</p>}
       {isArchived && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{semesterArchived ? 'Semester ini sudah diarsipkan.' : 'Tahun ajaran ini sudah diarsipkan.'} Nilai, CP, catatan, dan pengaturan hanya dapat dilihat. Admin dapat mengimpor data historis melalui pratinjau.</p>}
+    </>}
+    {gradeScalesOpen && <ReportGradeScalesPanel key={qs} token={token} year={year} semester={semester} kelasId={kelasId}
+      busy={busy} disabled={isArchived} dirty={dirty} setDirty={value => { setDirty(value); setSaveError('') }} actionsRef={gradeScalesActions}
+      onSave={() => void saveCurrent(false, 'form').catch(() => {})} />}
+    {config && <>
       {tab === 'presensi' && (canManage || readOnly) && <div id="report-attendance" tabIndex={-1}><ReportAttendancePanel key={qs} actionsRef={attendanceActions} token={token} qs={qs} students={students} isAdmin={isAdmin} canEdit={canManage && !readOnly && !isArchived} setDirty={setDirty} setParentBusy={setBusy} onSaved={async kind => { invalidateReport(); await refreshPeriod().catch(() => undefined); setSaveError(''); setSaved(kind) }} /></div>}
       {tab === 'nilai' && <>
         {!!gridConflicts.length && <Card id="report-grid-conflicts" tabIndex={-1} className="space-y-3 border-amber-300 bg-amber-50 p-4 text-amber-950">
@@ -838,9 +849,6 @@ export function RaporSumatifView({ token, readOnly, nilaiOnly = false }: { token
         </>}
       </>}
       {tab === 'leger' && <Card className="space-y-3 overflow-auto p-4"><div className="flex gap-2"><Button disabled={busy} onClick={() => void run(async () => setLedger(await request('/rapor-sumatif/leger?' + qs, token)))}>Muat leger</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('xlsx'))}>Unduh Excel</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('pdf'))}>Unduh PDF</Button></div><table className="w-full text-sm"><thead><tr><th>Nama</th>{config.subjects.map(m => <th key={m.mapelId} className="p-2">{m.name}</th>)}<th>Jumlah</th><th>Peringkat</th></tr></thead><tbody>{ledger.map(row => <tr key={row.student.id} className="border-t"><td className="p-2">{row.student.nama}</td>{row.subjects.map(m => <td key={m.mapelId} className="p-2 text-center">{m.score ?? '—'}</td>)}<td>{row.total ?? '—'}</td><td>{row.rank ?? '—'}</td></tr>)}</tbody></table></Card>}
-      {tab === 'rentang' && isAdmin && !readOnly && <ReportGradeScalesPanel key={qs} token={token} year={year} semester={semester} kelasId={kelasId}
-        busy={busy} disabled={isArchived} dirty={dirty} setDirty={value => { setDirty(value); setSaveError('') }} actionsRef={gradeScalesActions}
-        onSave={() => void saveCurrent(false, 'form').catch(() => {})} />}
       {tab === 'pengaturan' && <>
         <Card id="report-config" tabIndex={-1} className="space-y-4 p-4"><h3 className="font-bold">Identitas dan cetak rapor</h3><p className="text-sm text-muted-foreground">Lembar rapor semester 1 ditandatangani orang tua/wali dan wali kelas. Semester 2 ditambah tanda tangan Kepala PKBM tersendiri di bagian paling akhir tengah, di bawah orang tua/wali dan wali kelas.</p>{settingsLocked && <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pengaturan kelas dikunci</strong><p>Sudah ada rapor final / terbit pada periode ini. Pengaturan digunakan bersama oleh satu kelas. Untuk koreksi, wali kelas atau admin perlu membuka revisi rapor final / terbit yang terkait, disertai alasan.</p><Button variant="outline" disabled={busy} onClick={() => leave(() => { setStudentId(records.find(r => ['final', 'published'].includes(r.status))?.studentId || ''); setTab('rapor') })}>Lihat rapor yang terkunci</Button></div>}<p className="text-sm text-muted-foreground">Kolom bertanda Wajib harus lengkap sebelum finalisasi. Draf pengaturan dapat disimpan bertahap.</p><fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || settingsLocked} className="grid gap-3 sm:grid-cols-2">{[['program', 'Program'], ['phase', 'Fase'], ['city', 'Tempat penetapan'], ['date', 'Tanggal rapor'], ['teacher', 'Nama wali kelas'], ['teacherNip', 'NIP wali kelas'], ['principal', 'Nama kepala PKBM'], ['principalNip', 'NIP kepala PKBM']].map(([key, label]) => { const mandatory = key === 'date' || key === 'teacher' || key === 'principal' && semester === 'Genap'; return <div key={key}><Label htmlFor={'report-config-' + key}>{label} {mandatory ? <span className="text-xs font-semibold text-primary">Wajib</span> : key.endsWith('Nip') ? <span className="text-xs text-muted-foreground">Opsional</span> : null}</Label><Input id={'report-config-' + key} className={mandatory ? requiredClass : undefined} required={mandatory} aria-required={mandatory} aria-label={label} type={key === 'date' ? 'date' : 'text'} value={String(config[key as keyof Config] || '')} onChange={e => { setConfig({ ...config, [key]: e.target.value }); markEdited() }} /></div> })}
           <div><Label>Tanda tangan kepala PKBM (semester 2, opsional, PNG)</Label><Input aria-label="Gambar tanda tangan kepala PKBM" type="file" accept="image/png" onChange={e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 300000) { toast.error('Gambar maksimal 300 KB'); return }; const reader = new FileReader(); const targetScope = qs; reader.onload = () => { if (scopeRef.current !== targetScope || activeTabRef.current !== 'pengaturan') return; setConfig(current => current ? { ...current, principalSignature: String(reader.result) } : current); markEdited() }; reader.readAsDataURL(file) }} />{config.principalSignature && <Button variant="ghost" onClick={() => { setConfig({ ...config, principalSignature: '' }); markEdited() }}>Hapus gambar tanda tangan</Button>}</div><div className="space-y-2 sm:col-span-2"><Label>Urutan dan kelompok mata pelajaran</Label>{config.subjects.map((m, i) => <div key={m.mapelId} className="flex flex-wrap gap-2"><Input className="min-w-56 flex-1" aria-label="Nama cetak mapel" value={m.name} onChange={e => { setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, name: e.target.value } : v) }); markEdited() }} /><Select className="w-48" value={m.group} onChange={e => { setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, group: e.target.value } : v) }); markEdited() }}><option value="umum">Mapel umum</option><option value="pemberdayaan">Pemberdayaan / keterampilan</option></Select><Button variant="outline" disabled={i === 0} onClick={() => { const subjects = [...config.subjects]; [subjects[i - 1], subjects[i]] = [subjects[i], subjects[i - 1]]; setConfig({ ...config, subjects }); markEdited() }}>Naik</Button></div>)}</div>

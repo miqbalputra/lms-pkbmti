@@ -37,7 +37,7 @@ export function RaporView({
 }: { token: string; user: User; readOnly: boolean }) {
   const [legacy, setLegacy] = useState(false)
   const leave = useGuardedNavigation()
-  return <div className="space-y-4"><Button variant="outline" onClick={() => leave(() => setLegacy(!legacy))}>{legacy ? 'Kembali ke rapor sumatif' : 'Buka arsip rapor alur lama'}</Button>{legacy ? <LegacyRaporView token={token} user={user} readOnly /> : <RaporSumatifView token={token} readOnly={readOnly} />}</div>
+  return <div className="space-y-4"><Button variant="outline" onClick={() => leave(() => setLegacy(!legacy))}>{legacy ? 'Kembali ke rapor sumatif' : 'Buka arsip rapor alur lama'}</Button>{legacy ? <LegacyRaporView token={token} user={user} readOnly /> : <RaporSumatifView token={token} readOnly={readOnly} isAdmin={user.role === 'admin'} />}</div>
 }
 
 function LegacyRaporView({

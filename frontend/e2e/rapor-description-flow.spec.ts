@@ -130,9 +130,20 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   await expect(otherB).toHaveValue('89')
   await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 S' })
   await expect(otherB).toHaveValue('81')
-  await scope.selectOption('all')
+
+  // Open bulk settings straight from the landing view with no rombel selected.
+  await page.reload()
+  await page.getByRole('button', { name: 'Rentang nilai', exact: true }).click()
+  await expect(page.getByLabel('Kelas rapor')).toHaveValue('')
+  await expect(scope).toHaveValue('all')
+  await expect(otherB).toHaveValue('78')
   await otherB.fill('83')
   expect(await applyRules()).toBeGreaterThanOrEqual(2)
+  await expect(otherB).toHaveValue('83')
+  await expect(page.getByLabel('Kelas rapor')).toHaveValue('')
+
   await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 R' })
+  await expect(otherB).toHaveValue('83')
+  await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 S' })
   await expect(otherB).toHaveValue('83')
 })

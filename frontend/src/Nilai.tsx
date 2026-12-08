@@ -81,7 +81,7 @@ type Rekap = {
 const apiBase = import.meta.env.VITE_API_BASE_URL || '/api'
 const SEMESTER = ['Ganjil', 'Genap']
 
-export function Nilai({ token, readOnly }: { token: string; readOnly: boolean }) {
+export function Nilai({ token, readOnly, isAdmin }: { token: string; readOnly: boolean; isAdmin: boolean }) {
  const [legacy, setLegacy] = useState(false)
  const leave = useGuardedNavigation()
  return <div className="space-y-4">
@@ -89,7 +89,7 @@ export function Nilai({ token, readOnly }: { token: string; readOnly: boolean })
      <Button variant="outline" onClick={() => leave(() => setLegacy(false))}>Kembali ke nilai sumatif CP</Button>
      <LegacyNilai token={token} readOnly />
    </> : <>
-     <RaporSumatifView token={token} readOnly={readOnly} nilaiOnly />
+     <RaporSumatifView token={token} readOnly={readOnly} isAdmin={isAdmin} nilaiOnly />
      <Button variant="outline" onClick={() => leave(() => setLegacy(true))}>Buka nilai tema / arsip alur lama</Button>
    </>}
  </div>
