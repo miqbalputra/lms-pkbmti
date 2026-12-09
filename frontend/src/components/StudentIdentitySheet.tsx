@@ -7,7 +7,7 @@ import { downloadFile, request, type ApiError } from '../lib/api'
 
 type Identity = {
   name: string; nis: string; nisn: string
-  fields: Record<string, string>; revision: number; canEdit: boolean; canEditAdmission: boolean
+  fields: Record<string, string>; revision: number; canEdit: boolean
   city: string; date: string; principal: string; principalSignature: string
 }
 
@@ -108,10 +108,10 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
     return <span className="block break-words py-1.5">{value || <span className="text-muted-foreground">Belum diisi</span>}</span>
   }
 
-  function field(number: string, label: string, key: string, admission = false) {
+  function field(number: string, label: string, key: string) {
     const value = fields[key] || ''
     const id = formId + '-' + key
-    const canEdit = data?.canEdit && (!admission || data.canEditAdmission)
+    const canEdit = data?.canEdit
     const gradeIndex = /^[1-9]\d?$/.test(value) ? Number(value) - 1 : -1
     const classText = grades[gradeIndex] ? `${value} (${grades[gradeIndex]})` : value
     const date = key === 'birthDate' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + 'T00:00:00Z') : undefined
@@ -156,7 +156,7 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
       onCloseAutoFocus={e => { if (opener.current?.isConnected) { e.preventDefault(); opener.current.focus() } }}>
       <DialogHeader className="border-b px-4 py-4 pr-16 sm:px-6 sm:pr-16">
         <DialogTitle>Identitas Peserta Didik</DialogTitle>
-        <DialogDescription>{data?.canEdit ? 'Isi kolom yang masih kosong, lalu simpan. Sebagai dan Tahun Masuk diisi oleh admin.' : 'Lembar identitas peserta didik dalam ukuran A4.'}</DialogDescription>
+        <DialogDescription>{data?.canEdit ? 'Lengkapi data peserta didik, lalu simpan.' : 'Lembar identitas peserta didik dalam ukuran A4.'}</DialogDescription>
       </DialogHeader>
       <div className="min-h-0 overflow-auto bg-muted/50 px-2 py-3 sm:p-5">
         {loading && <p role="status" className="p-4">Memuat lembar identitas…</p>}
@@ -179,8 +179,8 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
             <fieldset className="space-y-2">
               <legend className="px-2 pt-2 font-semibold">10. Diterima di Sekolah ini</legend>
               {field('a.', 'Kelas', 'admissionClass')}
-              {field('b.', 'Sebagai', 'admissionStatus', true)}
-              {field('c.', 'Tahun Masuk', 'admissionYear', true)}
+              {field('b.', 'Sebagai', 'admissionStatus')}
+              {field('c.', 'Tahun Masuk', 'admissionYear')}
             </fieldset>
             <fieldset className="space-y-2">
               <legend className="px-2 pt-2 font-semibold">11. Nama Orang Tua</legend>

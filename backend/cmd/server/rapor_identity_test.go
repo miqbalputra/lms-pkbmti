@@ -79,7 +79,7 @@ func TestReportStudentIdentity(t *testing.T) {
 	}
 	waliToken := tokens[wali.Username]
 	got := read(waliToken)
-	if !got.CanEdit || got.CanEditAdmission || got.Fields["father"] != "Nama Lama" || got.Fields["admissionClass"] != "1" || got.Fields["birthPlace"] != "" {
+	if !got.CanEdit || !got.CanEditAdmission || got.Fields["father"] != "Nama Lama" || got.Fields["admissionClass"] != "1" || got.Fields["birthPlace"] != "" {
 		t.Fatalf("unexpected wali identity: %+v", got)
 	}
 	if !validSignature(got.PrincipalSignature) || got.PrincipalSignature != defaultIdentitySignature() {
@@ -91,24 +91,23 @@ func TestReportStudentIdentity(t *testing.T) {
 	call("GET", path, tokens[subjectTeacher.Username], nil, 403)
 	call("GET", path+"?format=pdf", tokens[subjectTeacher.Username], nil, 403)
 	edit(tokens[principal.Username], 0, map[string]string{"father": "Tidak boleh"}, 403)
-	edit(waliToken, 0, map[string]string{"admissionStatus": "Pindahan", "birthPlace": "Tidak tersimpan"}, 403)
-	edit(waliToken, 0, map[string]string{"admissionYear": "2025"}, 403)
-	edit(admin, 0, map[string]string{"admissionStatus": "Pindah"}, 400)
-	edit(admin, 0, map[string]string{"admissionYear": "25/26"}, 400)
+	edit(tokens[subjectTeacher.Username], 0, map[string]string{"admissionStatus": "Pindahan", "admissionYear": "2025"}, 403)
+	edit(waliToken, 0, map[string]string{"admissionStatus": "Pindah"}, 400)
+	edit(waliToken, 0, map[string]string{"admissionYear": "25/26"}, 400)
 	edit(waliToken, 0, map[string]string{"birthDate": "2019-02-30"}, 400)
 	edit(waliToken, 0, map[string]string{"phone": "nomor tidak valid"}, 400)
 	edit(waliToken, 0, map[string]string{"admissionClass": "13"}, 400)
-	edit(admin, 0, map[string]string{"admissionStatus": "Pindahan", "admissionYear": "2025"}, 200)
+	edit(waliToken, 0, map[string]string{"admissionClass": "2", "admissionStatus": "Pindahan", "admissionYear": "2025"}, 200)
 	edit(waliToken, 0, map[string]string{"birthPlace": "Tertimpa"}, 409)
 	edit(waliToken, 1, map[string]string{"birthPlace": "Banjarnegara", "birthDate": "2019-05-15", "gender": "Perempuan", "phone": "081234567890/085123456789", "father": ""}, 200)
 
 	got = read(admin)
-	if got.Revision != 2 || got.Fields["gender"] != "Perempuan" || got.Fields["phone"] != "081234567890 / 085123456789" || got.Fields["admissionYear"] != "2025" || got.Fields["father"] != "" {
+	if got.Revision != 2 || got.Fields["gender"] != "Perempuan" || got.Fields["phone"] != "081234567890 / 085123456789" || got.Fields["admissionClass"] != "2" || got.Fields["admissionYear"] != "2025" || got.Fields["father"] != "" {
 		t.Fatalf("unexpected persisted identity: %+v", got)
 	}
 	docPath := "/api/rapor-sumatif/document/" + student.ID + "?kelasId=" + class.ID
 	call("PUT", docPath+"&semester=Ganjil", waliToken,
-		fiber.Map{"revision": 0, "details": ReportDetails{Identity: map[string]string{"admissionStatus": "Peserta Didik Baru"}}}, 403)
+		fiber.Map{"revision": 0, "details": ReportDetails{Identity: map[string]string{"admissionStatus": "Siswa Baru"}}}, 400)
 	var draft struct{ Document ReportDocument }
 	if err := json.Unmarshal(call("GET", docPath+"&semester=Genap", waliToken, nil, 200), &draft); err != nil {
 		t.Fatal(err)

@@ -30,13 +30,10 @@ var reportIdentityLabels = map[string]string{
 var reportPhoneNumber = regexp.MustCompile(`^[0-9]{8,15}$`)
 var reportAdmissionYear = regexp.MustCompile(`^[1-9][0-9]{3}$`)
 
-func validateReportIdentityField(key, value string, admin bool) (string, error) {
+func validateReportIdentityField(key, value string) (string, error) {
 	label, known := reportIdentityLabels[key]
 	if !known {
 		return "", fiber.NewError(400, "Kolom identitas tidak dikenal.")
-	}
-	if !admin && (key == "admissionStatus" || key == "admissionYear") {
-		return "", fiber.NewError(403, "Hanya admin yang dapat mengubah Sebagai dan Tahun Masuk.")
 	}
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -122,7 +119,7 @@ func legacyIdentityValue(key, value string) string {
 			}
 		}
 	}
-	if valid, err := validateReportIdentityField(key, value, true); err == nil {
+	if valid, err := validateReportIdentityField(key, value); err == nil {
 		return valid
 	}
 	// Keep historical free-text values visible so staff can review or correct them.
@@ -186,12 +183,11 @@ func (s *Server) studentReportIdentity(c *fiber.Ctx) error {
 	}
 	c.Set("Cache-Control", "no-store")
 	canEdit := s.canManageKelas(c, student.KelasID) == nil
-	isAdmin := c.Locals("role") == "admin"
 	if c.Method() == fiber.MethodPut {
 		if !canEdit {
 			return fiber.ErrForbidden
 		}
-		return s.saveStudentReportIdentity(c, student, isAdmin)
+		return s.saveStudentReportIdentity(c, student)
 	}
 	values, revision, err := loadStudentReportIdentity(s.db, student, nil)
 	if err != nil {
@@ -218,13 +214,13 @@ func (s *Server) studentReportIdentity(c *fiber.Ctx) error {
 	}
 	return c.JSON(fiber.Map{
 		"name": student.Nama, "nis": student.NIS, "nisn": student.NISN,
-		"fields": values, "revision": revision, "canEdit": canEdit, "canEditAdmission": isAdmin,
+		"fields": values, "revision": revision, "canEdit": canEdit, "canEditAdmission": canEdit,
 		"city": cfg.City, "date": reportDate(cfg.Date), "principal": cfg.Principal,
 		"principalSignature": reportIdentitySignature(cfg),
 	})
 }
 
-func (s *Server) saveStudentReportIdentity(c *fiber.Ctx, student PesertaDidik, admin bool) error {
+func (s *Server) saveStudentReportIdentity(c *fiber.Ctx, student PesertaDidik) error {
 	var input struct {
 		Revision int               `json:"revision"`
 		Fields   map[string]string `json:"fields"`
@@ -233,7 +229,7 @@ func (s *Server) saveStudentReportIdentity(c *fiber.Ctx, student PesertaDidik, a
 		return fiber.NewError(400, "Isian identitas tidak valid.")
 	}
 	for key, value := range input.Fields {
-		valid, err := validateReportIdentityField(key, value, admin)
+		valid, err := validateReportIdentityField(key, value)
 		if err != nil {
 			return err
 		}

@@ -983,7 +983,6 @@ func (s *Server) reportSaveDetails(c *fiber.Ctx) error {
 		}
 		var prev ReportDetails
 		reportDecode(rec.Details, &prev)
-		isAdmin := c.Locals("role") == "admin"
 		for key, value := range in.Details.Identity {
 			if _, ok := reportIdentityLabels[key]; !ok {
 				return fiber.NewError(400, "Kolom identitas tidak dikenal.")
@@ -991,7 +990,7 @@ func (s *Server) reportSaveDetails(c *fiber.Ctx) error {
 			if value == document.Details.Identity[key] {
 				continue
 			}
-			valid, e := validateReportIdentityField(key, value, isAdmin)
+			valid, e := validateReportIdentityField(key, value)
 			if e != nil {
 				return e
 			}
