@@ -550,6 +550,7 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.SetTextColor(0, 0, 0)
 		p.SetXY(x, y+13)
 		p.MultiCell(30, 5, "Pas Foto\n\n3 x 4", "", "C", false)
+		reportDrawIdentitySignature(p, d.Config, xs[3], ys[28]+1, ys[32]-1)
 	}
 	if t.Name == "CETAK RAPOR" {
 		if t.signatureRow >= from && t.signatureRow <= to {

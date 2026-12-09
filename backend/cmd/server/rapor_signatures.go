@@ -2,12 +2,97 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"image"
+	"image/draw"
+	"image/png"
 	"strings"
+	"sync"
 
 	"github.com/jung-kurt/gofpdf"
 	"github.com/xuri/excelize/v2"
 )
+
+const reportSignaturePrefix = "data:image/png;base64,"
+const defaultReportPrincipal = "Muhamad Riana Yudianto, S.Kom."
+
+var defaultIdentitySignature = sync.OnceValue(func() string {
+	var templates []struct {
+		Name     string
+		Pictures []reportTemplatePicture
+	}
+	if json.Unmarshal(reportLayout, &templates) != nil {
+		return ""
+	}
+	for _, template := range templates {
+		if template.Name != "CETAK IDENTITAS" {
+			continue
+		}
+		for _, picture := range template.Pictures {
+			if picture.Cell == "C26" {
+				return reportSignaturePrefix + base64.StdEncoding.EncodeToString(trimIdentitySignature(picture.Data))
+			}
+		}
+	}
+	return ""
+})
+
+// The template PNG has a large transparent margin around the original signature.
+func trimIdentitySignature(data []byte) []byte {
+	source, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return data
+	}
+	var ink image.Rectangle
+	bounds := source.Bounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if _, _, _, alpha := source.At(x, y).RGBA(); alpha != 0 {
+				ink = ink.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+	if ink.Empty() || ink == bounds {
+		return data
+	}
+	crop := image.NewNRGBA(image.Rect(0, 0, ink.Dx(), ink.Dy()))
+	draw.Draw(crop, crop.Bounds(), source, ink.Min, draw.Src)
+	var output bytes.Buffer
+	if png.Encode(&output, crop) != nil {
+		return data
+	}
+	return output.Bytes()
+}
+
+func reportIdentitySignature(config ReportConfig) string {
+	if validSignature(config.PrincipalSignature) {
+		return config.PrincipalSignature
+	}
+	if !strings.EqualFold(strings.TrimSpace(config.Principal), defaultReportPrincipal) {
+		return ""
+	}
+	return defaultIdentitySignature()
+}
+
+func reportDrawIdentitySignature(p *gofpdf.Fpdf, config ReportConfig, left, top, bottom float64) {
+	data, ok := signatureImage(reportIdentitySignature(config))
+	if !ok {
+		return
+	}
+	size, err := png.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return
+	}
+	scale := min(48/float64(size.Width), (bottom-top)/float64(size.Height))
+	width, height := float64(size.Width)*scale, float64(size.Height)*scale
+	key := fmt.Sprintf("identity-principal-%x", sha256.Sum256(data))
+	options := gofpdf.ImageOptions{ImageType: "PNG"}
+	p.RegisterImageOptionsReader(key, options, bytes.NewReader(data))
+	p.ImageOptions(key, left+max(0, (43-width)/2), top+(bottom-top-height)/2, width, height, false, options, 0, "")
+}
 
 func reportSignatureCount(d ReportDocument) int {
 	if d.Scope.Semester == "Genap" {

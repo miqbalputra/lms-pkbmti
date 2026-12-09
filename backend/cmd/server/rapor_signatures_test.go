@@ -33,6 +33,13 @@ func TestReportSemesterSignatures(t *testing.T) {
 	if err := png.Encode(&signature, stamp); err != nil {
 		t.Fatal(err)
 	}
+	configuredSignature := reportSignaturePrefix + base64.StdEncoding.EncodeToString(signature.Bytes())
+	if got := reportIdentitySignature(ReportConfig{Principal: "Kepala Contoh", PrincipalSignature: configuredSignature}); got != configuredSignature {
+		t.Fatal("identity did not use the explicitly configured signature")
+	}
+	if got := reportIdentitySignature(ReportConfig{Principal: "Kepala Contoh"}); got != "" {
+		t.Fatal("identity used a signature belonging to a different principal")
+	}
 	for _, scenario := range []struct {
 		name, semester string
 		overflow       bool

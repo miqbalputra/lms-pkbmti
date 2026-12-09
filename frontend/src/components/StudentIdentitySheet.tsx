@@ -8,7 +8,7 @@ import { downloadFile, request, type ApiError } from '../lib/api'
 type Identity = {
   name: string; nis: string; nisn: string
   fields: Record<string, string>; revision: number; canEdit: boolean; canEditAdmission: boolean
-  city: string; date: string; principal: string
+  city: string; date: string; principal: string; principalSignature: string
 }
 
 const admissionStatuses = ['Peserta Didik Baru', 'Pindahan']
@@ -200,7 +200,10 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
             <div>
               <p>{[data.city, data.date].filter(Boolean).join(', ')}</p>
               <p>Kepala PKBM Tunas Ilmu</p>
-              <p className="mt-11 font-semibold underline">{data.principal}</p>
+              <div className="flex h-[22mm] w-[43mm] items-center justify-center py-1">
+                {data.principalSignature && <img src={data.principalSignature} alt="Tanda tangan Kepala PKBM" className="max-h-full max-w-full object-contain" />}
+              </div>
+              <p className="font-semibold underline">{data.principal}</p>
             </div>
           </div>
         </form>}

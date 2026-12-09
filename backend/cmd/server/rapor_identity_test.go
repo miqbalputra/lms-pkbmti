@@ -63,6 +63,7 @@ func TestReportStudentIdentity(t *testing.T) {
 		Fields                    map[string]string
 		CanEdit, CanEditAdmission bool
 		Revision                  int
+		PrincipalSignature        string
 	}
 	read := func(token string) state {
 		t.Helper()
@@ -80,6 +81,9 @@ func TestReportStudentIdentity(t *testing.T) {
 	got := read(waliToken)
 	if !got.CanEdit || got.CanEditAdmission || got.Fields["father"] != "Nama Lama" || got.Fields["admissionClass"] != "1" || got.Fields["birthPlace"] != "" {
 		t.Fatalf("unexpected wali identity: %+v", got)
+	}
+	if !validSignature(got.PrincipalSignature) || got.PrincipalSignature != defaultIdentitySignature() {
+		t.Fatal("identity preview does not use the signature from the original template")
 	}
 	if got := read(tokens[principal.Username]); got.CanEdit || got.CanEditAdmission {
 		t.Fatalf("principal can edit: %+v", got)
@@ -129,5 +133,8 @@ func TestReportStudentIdentity(t *testing.T) {
 	a4 := regexp.MustCompile(`/MediaBox\s*\[0(?:\.0+)?\s+0(?:\.0+)?\s+595\.28\s+841\.89\]`)
 	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || !a4.Match(pdf) || bytes.Count(pdf, []byte("/Type /Page\n")) != 1 {
 		t.Fatal("identity is not a one-page A4 PDF")
+	}
+	if !bytes.Contains(pdf, []byte("/Subtype /Image")) {
+		t.Fatal("identity PDF does not contain the principal signature")
 	}
 }

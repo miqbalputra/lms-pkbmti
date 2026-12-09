@@ -273,7 +273,7 @@ func (s *Server) reportRoster(db *gorm.DB, k Kelas) ([]PesertaDidik, error) {
 	return rows, err
 }
 func (s *Server) reportConfig(db *gorm.DB, k Kelas, p ReportPeriod) (ReportConfig, error) {
-	cfg := ReportConfig{Program: "PAKET A", Phase: "A", City: "Purbalingga", Principal: "Muhamad Riana Yudianto, S.Kom.", PrincipalNIP: "-", TeacherNIP: "-"}
+	cfg := ReportConfig{Program: "PAKET A", Phase: "A", City: "Purbalingga", Principal: defaultReportPrincipal, PrincipalNIP: "-", TeacherNIP: "-"}
 	if k.Jenjang > 6 {
 		cfg.Program = "PAKET B"
 	}
