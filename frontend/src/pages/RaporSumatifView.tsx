@@ -17,6 +17,7 @@ import { ReportExcelPanel, type ReportExcelState } from '../components/ReportExc
 import { ReportClassExcelPanel, type ClassExcelResult } from '../components/ReportClassExcelPanel'
 import { ReportGradeScalesPanel, type ReportGradeScalesActions } from '../components/ReportGradeScalesPanel'
 import { StudentIdentitySheet } from '../components/StudentIdentitySheet'
+import { ReportIdentityDateSettings } from '../components/ReportIdentityDateSettings'
 import { useNavigate } from 'react-router-dom'
 
 type Student = { id: string; nama: string; nis: string; nisn: string; kelasId?: string }
@@ -665,9 +666,12 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   return <div className="space-y-4">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-xl font-bold">{nilaiOnly ? 'Input Nilai Rapor' : 'Rapor Semester'}</h2><p className="text-sm text-muted-foreground">{nilaiOnly ? 'Isi nilai per Capaian Pembelajaran (CP) dan tinjau deskripsi yang masuk ke rapor semester.' : 'Periksa kelengkapan, finalkan, lalu terbitkan rapor untuk orang tua.'}</p></div>
-      {hasGradeCPTab && <Button variant="outline" disabled={busy} onClick={gradeCPOpen ? closeCP : () => openCP()}>
-        {gradeCPOpen ? 'Kembali ke nilai per rombel' : isAdmin || cpAssignments?.isAdmin ? 'Penugasan CP' : activeReportYear ? 'Kelola CP' : 'Kelola CP tahun aktif'}
-      </Button>}
+      <div className="flex flex-wrap gap-2">
+        {isAdmin && !readOnly && !nilaiOnly && <ReportIdentityDateSettings token={token} disabled={busy} />}
+        {hasGradeCPTab && <Button variant="outline" disabled={busy} onClick={gradeCPOpen ? closeCP : () => openCP()}>
+          {gradeCPOpen ? 'Kembali ke nilai per rombel' : isAdmin || cpAssignments?.isAdmin ? 'Penugasan CP' : activeReportYear ? 'Kelola CP' : 'Kelola CP tahun aktif'}
+        </Button>}
+      </div>
     </div>
     {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? cpPokjarGrade || selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} initialPokjar={activeReportYear ? cpPokjarId : undefined} initialRombel={activeReportYear ? cpRombelId : undefined} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
     {!gradeScalesOpen && <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />}

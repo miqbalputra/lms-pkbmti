@@ -36,7 +36,7 @@ func TestReportStudentIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	period := ReportPeriod{ReportScope: ReportScope{class.ID, class.TahunAjaranID, "Ganjil"}}
+	period := ReportPeriod{ReportScope: ReportScope{class.ID, class.TahunAjaranID, "Ganjil"}, Config: reportJSON(ReportConfig{City: "Purbalingga", Date: "2026-12-18", Principal: defaultReportPrincipal})}
 	if err := s.db.Create(&period).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +64,7 @@ func TestReportStudentIdentity(t *testing.T) {
 		CanEdit, CanEditAdmission bool
 		Revision                  int
 		PrincipalSignature        string
+		Date                      string
 	}
 	read := func(token string) state {
 		t.Helper()
@@ -84,6 +85,30 @@ func TestReportStudentIdentity(t *testing.T) {
 	}
 	if !validSignature(got.PrincipalSignature) || got.PrincipalSignature != defaultIdentitySignature() {
 		t.Fatal("identity preview does not use the supplied signature and stamp")
+	}
+	if got.Date != "" {
+		t.Fatalf("identity used a date before an admin set one: %q", got.Date)
+	}
+	settingsPath := "/api/rapor-sumatif/identity-settings"
+	call("GET", settingsPath, waliToken, nil, 403)
+	call("PUT", settingsPath, waliToken, fiber.Map{"date": "2026-12-03"}, 403)
+	call("PUT", settingsPath, admin, fiber.Map{"date": "2026-02-30"}, 400)
+	call("PUT", settingsPath, admin, fiber.Map{"date": "2026-12-03"}, 200)
+	call("PUT", settingsPath, admin, fiber.Map{"date": "2026-12-04"}, 200)
+	if date := read(waliToken).Date; date != "4 Desember 2026" {
+		t.Fatalf("wali identity date = %q", date)
+	}
+	otherClass := Kelas{Jenjang: 2, NamaRombel: "R", PokjarID: class.PokjarID, TahunAjaranID: class.TahunAjaranID}
+	if err := s.db.Create(&otherClass).Error; err != nil {
+		t.Fatal(err)
+	}
+	otherStudent := PesertaDidik{Nama: "Siswa Kelas Lain", KelasID: otherClass.ID, NIS: "R-IDENTITAS-2"}
+	if err := s.db.Create(&otherStudent).Error; err != nil {
+		t.Fatal(err)
+	}
+	var other state
+	if err := json.Unmarshal(call("GET", "/api/peserta-didik/"+otherStudent.ID+"/identitas-rapor", admin, nil, 200), &other); err != nil || other.Date != "4 Desember 2026" {
+		t.Fatalf("different class identity date = %q, error = %v", other.Date, err)
 	}
 	if got := read(tokens[principal.Username]); got.CanEdit || got.CanEditAdmission {
 		t.Fatalf("principal can edit: %+v", got)
@@ -125,8 +150,8 @@ func TestReportStudentIdentity(t *testing.T) {
 	}
 	edit(waliToken, 2, map[string]string{"birthPlace": "Purbalingga"}, 200)
 	final, _, err := s.buildReport(s.db, class, period, student.ID)
-	if err != nil || final.Details.Identity["birthPlace"] != "Banjarnegara" {
-		t.Fatalf("final snapshot changed: %v, %v", final.Details.Identity, err)
+	if err != nil || final.Details.Identity["birthPlace"] != "Banjarnegara" || final.Config.Date != "2026-12-18" {
+		t.Fatalf("final snapshot changed: %v, date = %q, error = %v", final.Details.Identity, final.Config.Date, err)
 	}
 	pdf := call("GET", path+"?format=pdf", waliToken, nil, 200)
 	a4 := regexp.MustCompile(`/MediaBox\s*\[0(?:\.0+)?\s+0(?:\.0+)?\s+595\.28\s+841\.89\]`)

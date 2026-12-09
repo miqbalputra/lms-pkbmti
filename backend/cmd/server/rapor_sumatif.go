@@ -146,7 +146,7 @@ type ReportDocument struct {
 }
 
 func reportModels() []interface{} {
-	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}, &StudentReportIdentity{}}
+	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}, &StudentReportIdentity{}, &ReportIdentitySettings{}}
 }
 func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
@@ -172,6 +172,8 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Put("/rapor-sumatif/document/:studentId", s.reportSaveDetails)
 	api.Post("/rapor-sumatif/document/:studentId/status", s.reportSetStatus)
 	api.Get("/rapor-sumatif/print", s.reportPrint)
+	api.Get("/rapor-sumatif/identity-settings", s.reportIdentitySettings)
+	api.Put("/rapor-sumatif/identity-settings", s.reportIdentitySettings)
 	api.Get("/rapor-sumatif/leger", s.reportLedger)
 	api.Get("/rapor-sumatif/ai/settings", s.reportAISettings)
 	api.Put("/rapor-sumatif/ai/settings", s.reportAISettings)
@@ -1122,7 +1124,7 @@ func (s *Server) reportParentPrint(c *fiber.Ctx) error {
 	if err := json.Unmarshal([]byte(rec.Snapshot), &d); err != nil {
 		return err
 	}
-	return reportSendPDF(c, []ReportDocument{d}, "rapor")
+	return reportSendPDF(c, []ReportDocument{d}, "rapor", "")
 }
 
 func reportRoman(n int) string {

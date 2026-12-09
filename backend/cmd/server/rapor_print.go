@@ -182,7 +182,13 @@ func reportValues(d ReportDocument, name string) map[string]string {
 		if d.Student.TanggalLahir != nil {
 			v["D8"] = reportDate(d.Student.TanggalLahir.Format("2006-01-02"))
 		}
-		v["D27"] = d.Config.City + ", " + reportDate(d.Config.Date)
+		v["D27"] = strings.TrimSpace(d.Config.City)
+		if date := reportDate(d.Config.Date); date != "" {
+			if v["D27"] != "" {
+				v["D27"] += ", "
+			}
+			v["D27"] += date
+		}
 		v["D33"] = d.Config.Principal
 		for key, cell := range map[string]string{"birthPlace": "D7", "birthDate": "D8", "gender": "D9", "religion": "D10", "phone": "D11", "address": "D12", "admissionClass": "D14", "admissionStatus": "D15", "admissionYear": "D16", "father": "D18", "mother": "D19", "fatherJob": "D21", "motherJob": "D22", "guardian": "D23", "guardianJob": "D24"} {
 			if value, ok := d.Details.Identity[key]; ok {
@@ -578,7 +584,7 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.CellFormat(190, 6, "DRAF - BELUM FINAL", "", 0, "C", false, 0, "")
 	}
 }
-func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind string) error {
+func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate string) error {
 	p := reportPDF()
 	var templates []reportTemplate
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {
@@ -591,7 +597,9 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind string) error {
 			reportRenderTemplate(p, templates[1], d, 1, 45, 0)
 		}
 		if kind == "identitas" || kind == "lengkap" {
-			reportRenderTemplate(p, templates[2], d, 1, 34, 0)
+			identity := d
+			identity.Config.Date = identityDate
+			reportRenderTemplate(p, templates[2], identity, 1, 34, 0)
 		}
 		if kind == "rapor" || kind == "lengkap" {
 			// The original template has 3 general subjects on page 1, 5 on page 2,
@@ -650,6 +658,14 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 	if kind != "rapor" && kind != "cover" && kind != "identitas" && kind != "lengkap" {
 		return fiber.ErrBadRequest
 	}
+	identityDate := ""
+	if kind == "identitas" || kind == "lengkap" {
+		identityDate, err = s.reportIdentityDate()
+		if err != nil {
+			return err
+		}
+		c.Set("Cache-Control", "no-store")
+	}
 	if version := c.QueryInt("version"); version > 0 {
 		if c.Query("studentId") == "" {
 			return fiber.NewError(400, "Pilih siswa untuk melihat versi rapor")
@@ -666,7 +682,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		if err = json.Unmarshal([]byte(revision.Snapshot), &d); err != nil {
 			return err
 		}
-		return reportSendPDF(c, []ReportDocument{d}, kind)
+		return reportSendPDF(c, []ReportDocument{d}, kind, identityDate)
 	}
 	roster, err := s.reportRoster(s.db, k)
 	if err != nil {
@@ -687,7 +703,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 	if len(docs) == 0 {
 		return fiber.NewError(404, "Tidak ada siswa untuk dicetak")
 	}
-	return reportSendPDF(c, docs, kind)
+	return reportSendPDF(c, docs, kind, identityDate)
 }
 func (s *Server) reportLedger(c *fiber.Ctx) error {
 	k, p, err := s.reportScope(c, false)

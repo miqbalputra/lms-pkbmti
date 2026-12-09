@@ -88,7 +88,7 @@ func TestReportSemesterSignatures(t *testing.T) {
 				t.Fatal("signature position lost on continuation")
 			}
 			app := fiber.New()
-			app.Get("/pdf", func(c *fiber.Ctx) error { return reportSendPDF(c, []ReportDocument{d}, "rapor") })
+			app.Get("/pdf", func(c *fiber.Ctx) error { return reportSendPDF(c, []ReportDocument{d}, "rapor", "") })
 			res, err := app.Test(httptest.NewRequest("GET", "/pdf", nil), -1)
 			if err != nil {
 				t.Fatal(err)

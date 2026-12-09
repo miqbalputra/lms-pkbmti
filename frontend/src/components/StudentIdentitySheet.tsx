@@ -209,6 +209,7 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
         </form>}
       </div>
       {data && <div className="space-y-2 border-t px-4 py-3 sm:px-6">
+        {!data.date && <p className="text-sm text-muted-foreground">Tanggal identitas belum diatur oleh admin.</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {conflict && <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => setRetry(retry + 1)}>Muat ulang dan buang isian belum tersimpan</Button>}
         {saved && <p role="status" className="text-sm">Identitas tersimpan.</p>}

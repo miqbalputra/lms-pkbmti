@@ -511,7 +511,7 @@ func TestReportPDFLayout(t *testing.T) {
 		d.Subjects = append(d.Subjects, ReportSubject{ReportSubjectConfig: ReportSubjectConfig{MapelID: fmt.Sprint(i), Name: name, Group: group}, Score: &v, Strength: "Ananda menunjukkan penguasaan yang sangat baik dalam hal membaca dan memahami materi.", Growth: "Perlu bimbingan dan pendampingan lebih lanjut dalam hal menerapkan materi secara mandiri.", Complete: true})
 	}
 	app := fiber.New()
-	app.Get("/pdf", func(c *fiber.Ctx) error { return reportSendPDF(c, []ReportDocument{d}, "lengkap") })
+	app.Get("/pdf", func(c *fiber.Ctx) error { return reportSendPDF(c, []ReportDocument{d}, "lengkap", "2026-06-01") })
 	res, err := app.Test(httptest.NewRequest("GET", "/pdf", nil), -1)
 	if err != nil {
 		t.Fatal(err)

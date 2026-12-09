@@ -20,6 +20,52 @@ type StudentReportIdentity struct {
 	Fields    string `gorm:"type:text"`
 }
 
+type ReportIdentitySettings struct {
+	ID   int    `gorm:"primaryKey;autoIncrement:false"`
+	Date string `gorm:"not null"`
+}
+
+const reportIdentitySettingsID = 1
+
+func (s *Server) reportIdentityDate() (string, error) {
+	var settings ReportIdentitySettings
+	err := s.db.Limit(1).Find(&settings, "id = ?", reportIdentitySettingsID).Error
+	return settings.Date, err
+}
+
+func (s *Server) reportIdentitySettings(c *fiber.Ctx) error {
+	if c.Locals("role") != "admin" {
+		return fiber.ErrForbidden
+	}
+	c.Set("Cache-Control", "no-store")
+	if c.Method() == fiber.MethodGet {
+		date, err := s.reportIdentityDate()
+		if err != nil {
+			return err
+		}
+		return c.JSON(fiber.Map{"date": date})
+	}
+	var input struct {
+		Date string `json:"date"`
+	}
+	if c.BodyParser(&input) != nil {
+		return fiber.ErrBadRequest
+	}
+	date, err := time.Parse("2006-01-02", input.Date)
+	if err != nil || date.Year() == 0 || date.Format("2006-01-02") != input.Date {
+		return fiber.NewError(400, "Pilih tanggal identitas yang valid.")
+	}
+	settings := ReportIdentitySettings{ID: reportIdentitySettingsID, Date: input.Date}
+	if err := s.db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"date"}),
+	}).Create(&settings).Error; err != nil {
+		return err
+	}
+	s.reportAudit(c, "identity_date", strconv.Itoa(settings.ID))
+	return c.JSON(input)
+}
+
 var reportIdentityLabels = map[string]string{
 	"birthPlace": "Tempat lahir", "birthDate": "Tanggal lahir", "gender": "Jenis kelamin", "religion": "Agama", "phone": "Telepon",
 	"address": "Alamat peserta didik", "father": "Nama ayah", "mother": "Nama ibu",
@@ -202,20 +248,21 @@ func (s *Server) studentReportIdentity(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Date == "" {
-		cfg.Date = time.Now().In(wibLocation).Format("2006-01-02")
+	identityDate, err := s.reportIdentityDate()
+	if err != nil {
+		return err
 	}
 	if c.Query("format") == "pdf" {
 		if _, ok := values["admissionClass"]; !ok {
 			values["admissionClass"] = ""
 		}
 		doc := ReportDocument{Student: student, Class: student.Kelas, Config: cfg, Details: ReportDetails{Identity: values}}
-		return reportSendPDF(c, []ReportDocument{doc}, "identitas")
+		return reportSendPDF(c, []ReportDocument{doc}, "identitas", identityDate)
 	}
 	return c.JSON(fiber.Map{
 		"name": student.Nama, "nis": student.NIS, "nisn": student.NISN,
 		"fields": values, "revision": revision, "canEdit": canEdit, "canEditAdmission": canEdit,
-		"city": cfg.City, "date": reportDate(cfg.Date), "principal": cfg.Principal,
+		"city": cfg.City, "date": reportDate(identityDate), "principal": cfg.Principal,
 		"principalSignature": reportIdentitySignature(cfg),
 	})
 }
