@@ -83,7 +83,7 @@ func TestReportStudentIdentity(t *testing.T) {
 		t.Fatalf("unexpected wali identity: %+v", got)
 	}
 	if !validSignature(got.PrincipalSignature) || got.PrincipalSignature != defaultIdentitySignature() {
-		t.Fatal("identity preview does not use the signature from the original template")
+		t.Fatal("identity preview does not use the supplied signature and stamp")
 	}
 	if got := read(tokens[principal.Username]); got.CanEdit || got.CanEditAdmission {
 		t.Fatalf("principal can edit: %+v", got)

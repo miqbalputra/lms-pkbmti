@@ -200,8 +200,8 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
             <div>
               <p>{[data.city, data.date].filter(Boolean).join(', ')}</p>
               <p>Kepala PKBM Tunas Ilmu</p>
-              <div className="flex h-[22mm] w-[43mm] items-center justify-center py-1">
-                {data.principalSignature && <img src={data.principalSignature} alt="Tanda tangan Kepala PKBM" className="max-h-full max-w-full object-contain" />}
+              <div className="flex h-[30mm] w-[43mm] items-center justify-center py-1">
+                {data.principalSignature && <img src={data.principalSignature} alt="Pengesahan Kepala PKBM" className="max-h-full max-w-full object-contain" />}
               </div>
               <p className="font-semibold underline">{data.principal}</p>
             </div>

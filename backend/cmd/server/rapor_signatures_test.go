@@ -34,6 +34,9 @@ func TestReportSemesterSignatures(t *testing.T) {
 		t.Fatal(err)
 	}
 	configuredSignature := reportSignaturePrefix + base64.StdEncoding.EncodeToString(signature.Bytes())
+	if got := reportIdentitySignature(ReportConfig{Principal: defaultReportPrincipal, PrincipalSignature: configuredSignature}); got != defaultIdentitySignature() {
+		t.Fatal("identity used the old signature in place of the supplied signature and stamp")
+	}
 	if got := reportIdentitySignature(ReportConfig{Principal: "Kepala Contoh", PrincipalSignature: configuredSignature}); got != configuredSignature {
 		t.Fatal("identity did not use the explicitly configured signature")
 	}

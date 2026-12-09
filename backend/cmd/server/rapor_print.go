@@ -216,6 +216,10 @@ func reportRGB(color string) (int, int, int) {
 }
 func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, from, to, page int) {
 	t = reportStyledTemplate(t)
+	if t.Name == "CETAK IDENTITAS" {
+		t.Rows = append([]float64(nil), t.Rows...)
+		t.Rows[30] += 8 * 72 / 25.4
+	}
 	p.AddPage()
 	xs := []float64{10}
 	ys := []float64{16}

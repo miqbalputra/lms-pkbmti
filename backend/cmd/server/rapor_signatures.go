@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"image"
 	"image/draw"
@@ -19,28 +19,14 @@ import (
 const reportSignaturePrefix = "data:image/png;base64,"
 const defaultReportPrincipal = "Muhamad Riana Yudianto, S.Kom."
 
+//go:embed rapor_assets/identity-principal-stamp.png
+var identityPrincipalStamp []byte
+
 var defaultIdentitySignature = sync.OnceValue(func() string {
-	var templates []struct {
-		Name     string
-		Pictures []reportTemplatePicture
-	}
-	if json.Unmarshal(reportLayout, &templates) != nil {
-		return ""
-	}
-	for _, template := range templates {
-		if template.Name != "CETAK IDENTITAS" {
-			continue
-		}
-		for _, picture := range template.Pictures {
-			if picture.Cell == "C26" {
-				return reportSignaturePrefix + base64.StdEncoding.EncodeToString(trimIdentitySignature(picture.Data))
-			}
-		}
-	}
-	return ""
+	return reportSignaturePrefix + base64.StdEncoding.EncodeToString(trimIdentitySignature(identityPrincipalStamp))
 })
 
-// The template PNG has a large transparent margin around the original signature.
+// Remove transparent padding so the signature and stamp share the print area.
 func trimIdentitySignature(data []byte) []byte {
 	source, err := png.Decode(bytes.NewReader(data))
 	if err != nil {
@@ -68,13 +54,13 @@ func trimIdentitySignature(data []byte) []byte {
 }
 
 func reportIdentitySignature(config ReportConfig) string {
+	if strings.EqualFold(strings.TrimSpace(config.Principal), defaultReportPrincipal) {
+		return defaultIdentitySignature()
+	}
 	if validSignature(config.PrincipalSignature) {
 		return config.PrincipalSignature
 	}
-	if !strings.EqualFold(strings.TrimSpace(config.Principal), defaultReportPrincipal) {
-		return ""
-	}
-	return defaultIdentitySignature()
+	return ""
 }
 
 func reportDrawIdentitySignature(p *gofpdf.Fpdf, config ReportConfig, left, top, bottom float64) {
