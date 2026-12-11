@@ -130,6 +130,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const previewRef = useRef('')
   const [ai, setAI] = useState({ provider: '', model: '', endpoint: '', geminiConfigured: false, openaiConfigured: false, compatibleConfigured: false })
   const [aiKey, setAIKey] = useState('')
+  const [aiSettingsStatus, setAISettingsStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [aiSettingsRetry, setAISettingsRetry] = useState(0)
+  const previousReportTab = useRef(nilaiOnly ? 'nilai' : 'rapor')
   const [editingNarrative, setEditingNarrative] = useState<NarrativeTarget | null>(null)
   const [pendingNarrative, setPendingNarrative] = useState<(NarrativeTarget & { mapelId: string; action: NarrativeAction }) | null>(null)
   const [suggestion, setSuggestion] = useState<ReportSuggestion | null>(null)
@@ -167,6 +170,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const isArchived = semesterArchived || !activeReportYear
   const canEditGradeScales = isAdmin && !readOnly && !!year
   const gradeScalesOpen = tab === 'rentang' && canEditGradeScales
+  const canEditAISettings = isAdmin && !readOnly
+  const aiSettingsOpen = canEditAISettings && tab === 'ai'
   const canUseAI = !!ai.model && (ai.provider === 'gemini' && ai.geminiConfigured || ai.provider === 'openai' && ai.openaiConfigured || ai.provider === 'compatible' && ai.compatibleConfigured)
   const settingsLocked = periodConfigLocked || records.some(r => ['final', 'published'].includes(r.status))
   const hasChanges = dirty || aiDirty
@@ -242,10 +247,10 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   useEffect(() => {
     const controller = new AbortController()
     void request('/rapor-sumatif/ai/settings', tokenRef.current, 'GET', undefined, controller.signal)
-      .then(data => { if (!controller.signal.aborted) setAI(data) })
-      .catch(() => undefined)
+      .then(data => { if (!controller.signal.aborted) { setAI(data); setAISettingsStatus('ready') } })
+      .catch(() => { if (!controller.signal.aborted) setAISettingsStatus('error') })
     return () => controller.abort()
-  }, [])
+  }, [aiSettingsRetry])
   useEffect(() => () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); aiController.current?.abort(); documentController.current?.abort() }, [])
   useEffect(() => {
     if (!focusTarget) return
@@ -714,12 +719,17 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       <div><h2 className="text-xl font-bold">{nilaiOnly ? 'Input Nilai Rapor' : 'Rapor Semester'}</h2><p className="text-sm text-muted-foreground">{nilaiOnly ? 'Isi nilai per Capaian Pembelajaran (CP) dan tinjau deskripsi yang masuk ke rapor semester.' : 'Periksa kelengkapan, finalkan, lalu terbitkan rapor untuk orang tua.'}</p></div>
       <div className="flex flex-wrap gap-2">
         {isAdmin && !readOnly && !nilaiOnly && <ReportIdentityDateSettings token={token} disabled={busy} />}
-        {hasGradeCPTab && <Button variant="outline" disabled={busy} onClick={gradeCPOpen ? closeCP : () => openCP()}>
+        {canEditAISettings && <Button variant="outline" disabled={busy} onClick={() => leave(() => {
+          if (aiSettingsOpen) setTab(previousReportTab.current)
+          else { previousReportTab.current = tab; setTab('ai'); setSaved(false); setSaveError('') }
+        })}>{aiSettingsOpen ? 'Kembali ke rapor' : 'Bantuan AI'}</Button>}
+        {!aiSettingsOpen && hasGradeCPTab && <Button variant="outline" disabled={busy} onClick={gradeCPOpen ? closeCP : () => openCP()}>
           {gradeCPOpen ? 'Kembali ke nilai per rombel' : isAdmin || cpAssignments?.isAdmin ? 'Penugasan CP' : activeReportYear ? 'Kelola CP' : 'Kelola CP tahun aktif'}
         </Button>}
       </div>
     </div>
     {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? cpPokjarGrade || selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} initialPokjar={activeReportYear ? cpPokjarId : undefined} initialRombel={activeReportYear ? cpRombelId : undefined} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
+    {!aiSettingsOpen && <>
     {!gradeScalesOpen && <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />}
     {aiProgress && <div className="flex items-center gap-3 rounded-lg border p-3 text-sm" role="status">Membuat saran AI: {aiProgress.done}/{aiProgress.total} siswa<Button variant="outline" onClick={() => aiController.current?.abort()}>Hentikan</Button></div>}
     <Card id="report-scope" tabIndex={-1} className="grid gap-3 p-4 sm:grid-cols-3">
@@ -738,15 +748,36 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       ...(canEditGradeScales ? [['rentang', 'Rentang nilai']] : []),
       ...(config && isAdmin && !readOnly ? [['impor', 'Impor workbook']] : []),
     ].map(([id, label]) => <Button key={id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>}
-    {(config || gradeScalesOpen) && <>
-      <div role="status" aria-live="polite" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm ${hasChanges ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-primary/20 bg-primary/5'}`}><strong>{saveStatus}</strong>{hasChanges && <Button size="sm" disabled={busy || gridConflicts.length > 0} onClick={() => void saveCurrent().catch(() => {})}>Simpan perubahan</Button>}</div>
-      {saveError && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{saveError}</p>}
-      {isArchived && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{semesterArchived ? 'Semester ini sudah diarsipkan.' : 'Tahun ajaran ini sudah diarsipkan.'} Nilai, CP, catatan, dan pengaturan hanya dapat dilihat. Admin dapat mengimpor data historis melalui pratinjau.</p>}
     </>}
+    {(config || gradeScalesOpen || aiSettingsOpen) && <>
+      <div role="status" aria-live="polite" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm ${hasChanges ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-primary/20 bg-primary/5'}`}><strong>{saveStatus}</strong>{hasChanges && !aiSettingsOpen && <Button size="sm" disabled={busy || gridConflicts.length > 0} onClick={() => void saveCurrent().catch(() => {})}>Simpan perubahan</Button>}</div>
+      {saveError && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{saveError}</p>}
+      {!aiSettingsOpen && isArchived && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{semesterArchived ? 'Semester ini sudah diarsipkan.' : 'Tahun ajaran ini sudah diarsipkan.'} Nilai, CP, catatan, dan pengaturan hanya dapat dilihat. Admin dapat mengimpor data historis melalui pratinjau.</p>}
+    </>}
+        {aiSettingsOpen && <Card className="space-y-3 p-4">
+          <h3 className="font-bold">Bantuan AI</h3>
+          <p className="text-sm text-muted-foreground">Pengaturan ini berlaku untuk seluruh rombel.</p>
+          {aiSettingsStatus === 'loading' && <p role="status">Memuat pengaturan AI…</p>}
+          {aiSettingsStatus === 'error' && <p role="alert">Pengaturan AI gagal dimuat. <Button size="sm" variant="outline" onClick={() => { setAISettingsStatus('loading'); setAISettingsRetry(value => value + 1) }}>Muat ulang pengaturan AI</Button></p>}
+          <Label htmlFor="report-ai-provider">Penyedia</Label>
+          <Select id="report-ai-provider" value={ai.provider} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, provider: e.target.value }); setAIKey(''); markAIEdited() }}>
+            <option value="">Nonaktif</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible</option>
+          </Select>
+          {ai.provider && <><Label htmlFor="report-ai-model">ID model</Label>
+            <Input id="report-ai-model" value={ai.model} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, model: e.target.value }); markAIEdited() }} placeholder="ID dari penyedia AI" /></>}
+          {ai.provider === 'compatible' && <>
+            <Label htmlFor="report-ai-endpoint">URL endpoint AI</Label>
+            <Input id="report-ai-endpoint" type="url" value={ai.endpoint} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, endpoint: e.target.value }); markAIEdited() }} placeholder="https://api.penyedia.com/v1" />
+            <Label htmlFor="report-ai-key">API key</Label>
+            <Input id="report-ai-key" type="password" autoComplete="new-password" value={aiKey} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAIKey(e.target.value); markAIEdited() }} placeholder={ai.compatibleConfigured ? 'Kosongkan untuk memakai key tersimpan' : 'Masukkan API key penyedia'} />
+          </>}
+          {(ai.provider === 'gemini' || ai.provider === 'openai') && <p className="text-sm text-muted-foreground">API key server {ai.provider === 'gemini' ? ai.geminiConfigured ? 'tersedia' : 'belum tersedia' : ai.openaiConfigured ? 'tersedia' : 'belum tersedia'}.</p>}
+          <Button disabled={busy || aiSettingsStatus !== 'ready' || !aiDirty} onClick={() => void saveCurrent(false, 'ai').catch(() => {})}>Simpan pengaturan AI</Button>
+        </Card>}
     {gradeScalesOpen && <ReportGradeScalesPanel key={qs} token={token} year={year} semester={semester} kelasId={kelasId}
       busy={busy} disabled={isArchived} dirty={dirty} setDirty={value => { setDirty(value); setSaveError('') }} actionsRef={gradeScalesActions}
       onSave={() => void saveCurrent(false, 'form').catch(() => {})} />}
-    {config && <>
+    {!aiSettingsOpen && config && <>
       {tab === 'presensi' && (canManage || readOnly) && <div id="report-attendance" tabIndex={-1}><ReportAttendancePanel key={qs} actionsRef={attendanceActions} token={token} qs={qs} students={students} isAdmin={isAdmin} canEdit={canManage && !readOnly && !isArchived} setDirty={setDirty} setParentBusy={setBusy} onSaved={async kind => { invalidateReport(); await refreshPeriod().catch(() => undefined); setSaveError(''); setSaved(kind) }} /></div>}
       {tab === 'nilai' && <>
         {!!gridConflicts.length && <Card id="report-grid-conflicts" tabIndex={-1} className="space-y-3 border-amber-300 bg-amber-50 p-4 text-amber-950">
@@ -933,23 +964,6 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           </section>
           <Button disabled={busy || !dirty} onClick={() => void saveCurrent(false, 'form').catch(() => {})}>Simpan pengaturan</Button>
         </fieldset></Card>
-        {isAdmin && <Card className="space-y-3 p-4">
-          <h3 className="font-bold">Bantuan AI</h3>
-          <Label htmlFor="report-ai-provider">Penyedia</Label>
-          <Select id="report-ai-provider" value={ai.provider} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, provider: e.target.value }); setAIKey(''); markAIEdited() }}>
-            <option value="">Nonaktif</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible</option>
-          </Select>
-          {ai.provider && <><Label htmlFor="report-ai-model">ID model</Label>
-            <Input id="report-ai-model" value={ai.model} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, model: e.target.value }); markAIEdited() }} placeholder="ID dari penyedia AI" /></>}
-          {ai.provider === 'compatible' && <>
-            <Label htmlFor="report-ai-endpoint">URL endpoint AI</Label>
-            <Input id="report-ai-endpoint" type="url" value={ai.endpoint} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, endpoint: e.target.value }); markAIEdited() }} placeholder="https://api.penyedia.com/v1" />
-            <Label htmlFor="report-ai-key">API key</Label>
-            <Input id="report-ai-key" type="password" autoComplete="new-password" value={aiKey} disabled={inputsBusy || isArchived} onChange={e => { setAIKey(e.target.value); markAIEdited() }} placeholder={ai.compatibleConfigured ? 'Kosongkan untuk memakai key tersimpan' : 'Masukkan API key penyedia'} />
-          </>}
-          {(ai.provider === 'gemini' || ai.provider === 'openai') && <p className="text-sm text-muted-foreground">API key server {ai.provider === 'gemini' ? ai.geminiConfigured ? 'tersedia' : 'belum tersedia' : ai.openaiConfigured ? 'tersedia' : 'belum tersedia'}.</p>}
-          <Button disabled={busy || isArchived || !aiDirty} onClick={() => void saveCurrent(false, 'ai').catch(() => {})}>Simpan pengaturan AI</Button>
-        </Card>}
       </>}
       {tab === 'impor' && isAdmin && <Card className="space-y-4 p-4"><h3 className="font-bold">Impor workbook semester lalu</h3><p className="text-sm">Pilih kelas dan semester tujuan di atas. Data baru disimpan setelah pencocokan dan konfirmasi. Data yang sudah ada tidak ditimpa.</p><Input aria-label="Workbook rapor" type="file" accept=".xlsm,.xlsx" disabled={busy} onChange={e => void run(() => upload(e.target.files?.[0]))} />
         {importData && <><p className="text-sm">Sumber: {importData.preview.source?.year || 'tahun tidak dicantumkan'} · Semester {importData.preview.source?.semester || '—'} · Kelas {importData.preview.source?.class || '—'}</p><p>{importData.preview.students.length} siswa · {importData.preview.subjects.length} sheet mapel</p>{importData.preview.issues.map((v, i) => <p className="text-red-700" key={i}>{v}</p>)}<div className="space-y-2">{importData.preview.students.map(s => <div key={s.row} className="grid gap-2 sm:grid-cols-2"><span>{s.name} · NIS {s.nis} · NISN {s.nisn}</span><Select value={importStudents[s.row] || ''} onChange={e => setImportStudents({ ...importStudents, [s.row]: e.target.value })}><option value="">Cocokkan siswa...</option><option value="skip">Lewati siswa ini</option>{importData.students.map(pd => <option key={pd.id} value={pd.id}>{pd.nama} · {pd.nis}</option>)}</Select></div>)}</div><div className="space-y-2">{importData.preview.subjects.map(s => <div key={s.sheet}><Label>{s.sheet} · {s.labels.length} CP</Label><Select value={importSubjects[s.sheet] || ''} onChange={e => setImportSubjects({ ...importSubjects, [s.sheet]: e.target.value })}><option value="">Cocokkan mapel...</option><option value="skip">Lewati sheet ini</option>{importData.subjects.map(mp => <option key={mp.mapelId} value={mp.mapelId}>{mp.name}</option>)}</Select>{s.issues.map((v, i) => <p key={i} className="text-sm text-red-700">{v}</p>)}</div>)}</div><Button disabled={busy || dirty} onClick={() => void run(async () => { await request('/rapor-sumatif/import/' + importData.id + '/confirm?' + qs, token, 'POST', { revision: period.revision, students: importStudents, subjects: importSubjects }); setImportData(null); await refreshPeriod(); toast.success('Data historis berhasil diimpor') })}>Konfirmasi dan simpan impor</Button></>}

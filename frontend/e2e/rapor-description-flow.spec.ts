@@ -8,9 +8,9 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   test.skip(process.env.E2E_RAPOR_ISOLATED !== '1', 'Requires a fresh TestReportBrowserServer in-memory fixture.')
   test.setTimeout(60_000)
   expect(await (await request.get('/__report-audit')).json()).toMatchObject({ isolated: true, storage: 'memory' })
-  await page.route('**/api/rapor-sumatif/ai/settings', route => route.fulfill({
-    json: { provider: 'compatible', model: 'test-model', compatibleConfigured: true, endpoint: 'https://model.example.test/v1' },
-  }))
+  await page.route('**/api/rapor-sumatif/ai/settings', route => route.request().method() === 'GET'
+    ? route.fulfill({ json: { provider: 'compatible', model: 'test-model', compatibleConfigured: true, endpoint: 'https://model.example.test/v1' } })
+    : route.continue())
   await context.addInitScript(() => localStorage.setItem('pkbmti-lms-install-prompt:last-dismissed-at', String(Date.now())))
   const cases = JSON.parse(readFileSync(new URL('../../backend/cmd/server/testdata/report_narrative_cases.json', import.meta.url), 'utf8'))
   const example = cases.find((row: { name: string }) => row.name === 'five CP selects two each')
@@ -22,6 +22,17 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   const { accessToken } = await (await loginResponse).json()
   await expect(page).toHaveURL(/dashboard/)
   await page.getByRole('navigation', { name: 'Menu aplikasi', exact: true }).getByRole('link', { name: 'Input Nilai Rapor', exact: true }).click()
+  await expect(page.getByLabel('Kelas rapor')).toHaveValue('')
+  await page.getByRole('button', { name: 'Bantuan AI', exact: true }).click()
+  await expect(page.getByLabel('Kelas rapor')).toHaveCount(0)
+  await page.getByLabel('ID model').fill('test-model')
+  await page.getByLabel('API key').fill('isolated-test-key')
+  const aiSettingsSaved = page.waitForResponse(res => res.url().endsWith('/rapor-sumatif/ai/settings') && res.request().method() === 'PUT')
+  await page.getByRole('button', { name: 'Simpan pengaturan AI' }).click()
+  expect((await aiSettingsSaved).status()).toBe(200)
+  await expect(page.getByLabel('API key')).toHaveValue('')
+  await page.getByRole('button', { name: 'Kembali ke rapor', exact: true }).click()
+  await expect(page.getByLabel('Kelas rapor')).toHaveValue('')
   async function selectClass() {
     await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 R' })
     await page.getByLabel('Mata pelajaran rapor').selectOption({ label: 'Bahasa Indonesia' })

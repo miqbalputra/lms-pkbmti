@@ -207,7 +207,7 @@ The app uses GORM AutoMigrate on startup - no manual migration needed.
 Tambahkan `GEMINI_API_KEY` dan/atau `OPENAI_API_KEY` ke environment server.
 `docker-compose.yml` meneruskan kedua variabel ke backend. Jangan memasukkan
 API key ke variabel `VITE_*`, kode frontend, atau repository. Setelah restart,
-admin memilih penyedia dan ID model melalui **Rapor → Pengaturan → Bantuan AI**.
+admin memilih penyedia dan ID model melalui **Rapor → Bantuan AI**.
 Gunakan model yang mendukung keluaran JSON terstruktur. Tanpa kredensial,
 seluruh pengisian nilai, deskripsi manual, finalisasi, dan cetak tetap tersedia.
 
