@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -8,6 +9,13 @@ import (
 
 const reportStrengthOpening = "Ananda menunjukkan penguasaan yang baik dalam hal "
 const reportGrowthOpening = "Perlu peningkatan dalam hal "
+
+func validReportNarrativeSource(source string) bool {
+	return source == "" || source == "default" || source == "manual" || source == "ai"
+}
+
+// Some existing CP phrases end in a period, so punctuation alone is ambiguous.
+var reportCPSentenceStart = regexp.MustCompile(`(?i)^(ananda|peserta didik|warga belajar|siswa|siswi|murid|ia|dia)\s+`)
 
 type ReportGradeScale struct {
 	KKM            int    `json:"kkm"`
@@ -57,10 +65,8 @@ type reportNarrativeCP struct {
 	order int
 }
 
-// Format the generated clause only. Stored CP labels and tutor text are never
-// rewritten. Internal punctuation and proper-name capitalization stay intact.
-func reportCPClause(label string) string {
-	return reportLowercaseCPStart(strings.TrimSpace(strings.TrimRight(strings.TrimSpace(label), ".")))
+func reportCPText(label string) string {
+	return strings.TrimSpace(strings.TrimRight(strings.TrimSpace(label), ".!?"))
 }
 
 func reportLowercaseCPStart(label string) string {
@@ -81,8 +87,9 @@ func reportSelectNarrativeCPs(cps []ReportCP, scores []ReportScore, scale Report
 	}
 	ranked := []reportNarrativeCP{}
 	for order, cp := range cps {
-		if value := values[cp.ID]; value != nil && reportCPClause(cp.Label) != "" {
-			ranked = append(ranked, reportNarrativeCP{Label: reportCPClause(cp.Label), Value: *value, order: order})
+		label, value := reportCPText(cp.Label), values[cp.ID]
+		if value != nil && label != "" {
+			ranked = append(ranked, reportNarrativeCP{Label: label, Value: *value, order: order})
 		}
 	}
 	count := 1
@@ -117,14 +124,29 @@ func reportSelectNarrativeCPs(cps []ReportCP, scores []ReportScore, scale Report
 }
 
 func reportNarrativeSentence(opening string, selected []reportNarrativeCP) string {
-	if len(selected) == 0 {
+	var text strings.Builder
+	previousWasPhrase := false
+	for _, cp := range selected {
+		isSentence := reportCPSentenceStart.MatchString(cp.Label)
+		if text.Len() > 0 && (isSentence || !previousWasPhrase) {
+			text.WriteString(". ")
+		}
+		switch {
+		case isSentence:
+			runes := []rune(cp.Label)
+			runes[0] = unicode.ToUpper(runes[0])
+			text.WriteString(string(runes))
+		case previousWasPhrase:
+			text.WriteString(" dan " + reportLowercaseCPStart(cp.Label))
+		default:
+			text.WriteString(opening + reportLowercaseCPStart(cp.Label))
+		}
+		previousWasPhrase = !isSentence
+	}
+	if text.Len() == 0 {
 		return ""
 	}
-	labels := make([]string, len(selected))
-	for i, cp := range selected {
-		labels[i] = cp.Label
-	}
-	return opening + strings.Join(labels, " serta ") + "."
+	return text.String() + "."
 }
 
 func reportAutomaticNarrative(cps []ReportCP, scores []ReportScore, scale ReportGradeScale) (string, string) {

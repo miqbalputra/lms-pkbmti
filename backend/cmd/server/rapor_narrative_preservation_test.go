@@ -168,6 +168,40 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 			if response.Document.Subjects[0].Growth != "" || printed["N19"] != manual.Strength || printed["N20"] != "" {
 				t.Fatal("draft preview or print still shows growth after all CP scores exceed the limit")
 			}
+			save := func(body reportGridInput, want int) {
+				t.Helper()
+				res, err := makeRequest(app, "PUT", "/api/rapor-sumatif/grid"+qs, token, body, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer res.Body.Close()
+				message, _ := io.ReadAll(res.Body)
+				if res.StatusCode != want {
+					t.Fatalf("save grid: %d %s", res.StatusCode, message)
+				}
+			}
+			save(reportGridInput{Revision: period.Revision + 1, CPs: cps, Narratives: []ReportNarrative{{StudentID: students[1].ID, StrengthSource: "default"}}}, 409)
+			save(reportGridInput{Revision: period.Revision + 1, CPs: cps, Narratives: []ReportNarrative{{StudentID: students[0].ID, StrengthSource: "default"}}}, 200)
+			read("/api/rapor-sumatif/document/"+students[0].ID+qs, &response)
+			if response.Document.Subjects[0].Strength != reportStrengthOpening+"menulis kalimat tentang Indonesia." {
+				t.Fatal("default did not show the highest current CP")
+			}
+			if err := s.db.First(&savedNarrative, "id = ?", manual.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			if savedNarrative.Strength != manual.Strength || savedNarrative.Growth != manual.Growth || savedNarrative.StrengthSource != "default" || savedNarrative.GrowthSource != "" {
+				t.Fatal("resetting one description changed preserved text or the other description")
+			}
+			higherScore := 95.0
+			save(reportGridInput{Revision: period.Revision + 2, CPs: cps, Scores: []ReportScore{{CPID: cps[0].ID, StudentID: students[0].ID, Value: &higherScore}}}, 200)
+			read("/api/rapor-sumatif/document/"+students[0].ID+qs, &response)
+			if response.Document.Subjects[0].Strength != reportStrengthOpening+"membaca huruf, suku kata, dan kata." {
+				t.Fatal("default stopped following edited scores")
+			}
+			read("/api/rapor-sumatif/document/"+students[1].ID+qs, &response)
+			if response.Document.Subjects[0].Strength != snapshot.Subjects[0].Strength || response.Document.Subjects[0].Growth != snapshot.Subjects[0].Growth {
+				t.Fatal("source changes altered a frozen report")
+			}
 		})
 	}
 }

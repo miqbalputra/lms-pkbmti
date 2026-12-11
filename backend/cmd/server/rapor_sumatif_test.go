@@ -31,7 +31,7 @@ func TestReportCalculation(t *testing.T) {
 	if value == nil || *value != 71 || !complete {
 		t.Fatalf("calculation: %v complete %v", value, complete)
 	}
-	if a != reportStrengthOpening+"cP4 serta cP2." || b != reportGrowthOpening+"cP5." {
+	if a != reportStrengthOpening+"cP4 dan cP2." || b != reportGrowthOpening+"cP5." {
 		t.Fatalf("ranking: %q / %q", a, b)
 	}
 	_, _, b, complete = reportCalculate(cps[:2], scores[:1], reportDefaultOtherScale)

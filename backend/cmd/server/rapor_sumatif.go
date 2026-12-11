@@ -49,6 +49,9 @@ type ReportNarrative struct {
 	MapelID          string `gorm:"uniqueIndex:report_narrative" json:"mapelId"`
 	Strength         string `json:"strength"`
 	Growth           string `json:"growth"`
+	StrengthSource   string `json:"strengthSource,omitempty"`
+	GrowthSource     string `json:"growthSource,omitempty"`
+	ReviewOnly       bool   `gorm:"-" json:"reviewOnly,omitempty"`
 	ReviewedRevision int    `json:"reviewedRevision"`
 }
 type ReportRecord struct {
@@ -74,8 +77,10 @@ type ReportImport struct {
 }
 type ReportSettings struct {
 	Base
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	Endpoint        string `json:"-"`
+	EncryptedAPIKey string `json:"-"`
 }
 type ReportSubjectConfig struct {
 	MapelID    string `json:"mapelId"`
@@ -725,10 +730,12 @@ func (s *Server) reportSaveGrid(c *fiber.Ctx) error {
 				return e
 			}
 		}
+		seenNarratives := map[string]bool{}
 		for _, n := range in.Narratives {
-			if !validStudents[n.StudentID] || len([]rune(n.Strength)) > 2000 || len([]rune(n.Growth)) > 2000 {
+			if !validStudents[n.StudentID] || seenNarratives[n.StudentID] || !validReportNarrativeSource(n.StrengthSource) || !validReportNarrativeSource(n.GrowthSource) || len([]rune(n.Strength)) > 2000 || len([]rune(n.Growth)) > 2000 {
 				return fiber.NewError(400, "Deskripsi tidak valid")
 			}
+			seenNarratives[n.StudentID] = true
 			if e := reportUnlocked(tx, p.ID, n.StudentID); e != nil {
 				return e
 			}
@@ -740,8 +747,31 @@ func (s *Server) reportSaveGrid(c *fiber.Ctx) error {
 			existing.PeriodID = p.ID
 			existing.StudentID = n.StudentID
 			existing.MapelID = mp
-			existing.Strength = strings.TrimSpace(n.Strength)
-			existing.Growth = strings.TrimSpace(n.Growth)
+			if n.ReviewOnly {
+				if existing.ID == "" {
+					continue
+				}
+			} else if n.StrengthSource == "" && n.GrowthSource == "" {
+				// Older clients submit the entire description.
+				existing.Strength, existing.Growth = strings.TrimSpace(n.Strength), strings.TrimSpace(n.Growth)
+				existing.StrengthSource, existing.GrowthSource = "", ""
+			} else {
+				if existing.ID == "" {
+					existing.StrengthSource, existing.GrowthSource = "default", "default"
+				}
+				if n.StrengthSource != "" {
+					existing.StrengthSource = n.StrengthSource
+					if n.StrengthSource != "default" {
+						existing.Strength = strings.TrimSpace(n.Strength)
+					}
+				}
+				if n.GrowthSource != "" {
+					existing.GrowthSource = n.GrowthSource
+					if n.GrowthSource != "default" {
+						existing.Growth = strings.TrimSpace(n.Growth)
+					}
+				}
+			}
 			existing.ReviewedRevision = p.Revision
 			if e := tx.Save(&existing).Error; e != nil {
 				return e
@@ -865,11 +895,13 @@ func (s *Server) buildReport(db *gorm.DB, k Kelas, p ReportPeriod, studentID str
 		value, a, b, complete := reportCalculate(grid.CPs, scores, mp.gradeScale)
 		stale := false
 		if narrative.ID != "" {
-			a = narrative.Strength
-			if b != "" && narrative.Growth != "" {
+			if narrative.StrengthSource != "default" {
+				a = narrative.Strength
+			}
+			if b != "" && narrative.GrowthSource != "default" && narrative.Growth != "" {
 				b = narrative.Growth
 			}
-			stale = narrative.ReviewedRevision < 0
+			stale = narrative.ReviewedRevision < 0 && (narrative.StrengthSource != "default" || narrative.GrowthSource != "default" && narrative.Growth != "")
 		}
 		filled := 0
 		for _, score := range scores {

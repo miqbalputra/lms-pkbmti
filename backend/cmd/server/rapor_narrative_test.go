@@ -151,7 +151,7 @@ func TestReportNarrativeAIUsesSelectedEvidence(t *testing.T) {
 	}
 	strong, growth := reportSelectNarrativeCPs(cps, scores, reportDefaultOtherScale)
 	prompt := reportNarrativeAIPrompt("Bahasa Indonesia", 1, strong, growth, "catatan tutor")
-	for _, text := range []string{reportStrengthOpening, reportGrowthOpening, "serta", "maksimal 2 per bagian", "jika daftar capaian terendah kosong", "membaca CP0", "membaca CP2", "membaca CP3", "membaca CP1"} {
+	for _, text := range []string{reportStrengthOpening, reportGrowthOpening, "antarfrasa CP dengan kata dan", "pisahkan dengan titik", "maksimal 2 per bagian", "jika daftar capaian terendah kosong", "membaca CP0", "membaca CP2", "membaca CP3", "membaca CP1"} {
 		if !strings.Contains(prompt, text) {
 			t.Fatalf("AI prompt missing %q", text)
 		}
@@ -160,7 +160,7 @@ func TestReportNarrativeAIUsesSelectedEvidence(t *testing.T) {
 		t.Fatal("unselected middle CP was sent as AI evidence")
 	}
 	valid := reportAIResult{Strength: reportStrengthOpening + "membaca teks.", Growth: reportGrowthOpening + "menulis kalimat."}
-	if !reportAIMatchesNarrativeFormat(valid, true) {
+	if !reportAIMatchesNarrativeFormat(valid, strong, growth) {
 		t.Fatal("valid AI format rejected")
 	}
 	for _, tc := range []struct {
@@ -174,11 +174,20 @@ func TestReportNarrativeAIUsesSelectedEvidence(t *testing.T) {
 		{reportAIResult{Strength: valid.Strength}, true},
 		{valid, false},
 	} {
-		if reportAIMatchesNarrativeFormat(tc.result, tc.hasGrowth) {
+		wantedGrowth := growth
+		if !tc.hasGrowth {
+			wantedGrowth = nil
+		}
+		if reportAIMatchesNarrativeFormat(tc.result, strong, wantedGrowth) {
 			t.Fatalf("noncompliant AI output accepted: %+v", tc)
 		}
 	}
-	if !reportAIMatchesNarrativeFormat(reportAIResult{Strength: valid.Strength}, false) {
+	if !reportAIMatchesNarrativeFormat(reportAIResult{Strength: valid.Strength}, strong[:1], nil) {
 		t.Fatal("single-CP suggestion must allow empty growth")
+	}
+	fullSentences := []reportNarrativeCP{{Label: "ananda membaca teks"}, {Label: "ananda menjawab pertanyaan"}}
+	suggestion := reportAIResult{Strength: "Ananda membaca teks. Ananda menjawab pertanyaan."}
+	if !reportAIMatchesNarrativeFormat(suggestion, fullSentences, nil) {
+		t.Fatal("standalone sentence suggestion rejected")
 	}
 }

@@ -2,7 +2,17 @@ import type { ReportGradeScale } from './report-narrative'
 
 export type ReportGridCP = { id: string; sharedCpId?: string; label: string; urutan: number }
 export type ReportGridScore = { cpId: string; studentId: string; value: number | null }
-export type ReportGridNarrative = { studentId: string; strength: string; growth: string; reviewedRevision?: number }
+export type ReportNarrativeSource = 'default' | 'manual' | 'ai'
+export type ReportNarrativeField = 'strength' | 'growth'
+export type ReportGridNarrative = {
+  studentId: string
+  strength: string
+  growth: string
+  strengthSource?: ReportNarrativeSource
+  growthSource?: ReportNarrativeSource
+  reviewedRevision?: number
+}
+export type ReportNarrativePatch = { studentId: string; strength?: string; growth?: string; strengthSource?: ReportNarrativeSource; growthSource?: ReportNarrativeSource; reviewOnly?: boolean }
 export type ReportGridPeriod = { id: string; revision: number }
 export type ReportScoreGrid = {
   period: ReportGridPeriod
@@ -37,6 +47,7 @@ type NarrativeEdit = {
   studentName: string
   previous?: ReportGridNarrative
   value: ReportGridNarrative
+  fields: ReportNarrativeField[]
   version: number
 }
 
@@ -52,8 +63,12 @@ export type ReportGridConflict = {
 
 const cpKey = (cp: ReportGridCP) => cp.sharedCpId || cp.id
 const scoreKey = (studentId: string, cpId: string) => studentId + '/' + cpId
-const sameText = (a?: ReportGridNarrative, b?: ReportGridNarrative) =>
-  a?.strength.trim() === b?.strength.trim() && a?.growth.trim() === b?.growth.trim()
+export const narrativeSourceKey = (field: ReportNarrativeField) => field === 'strength' ? 'strengthSource' : 'growthSource'
+const sameField = (field: ReportNarrativeField, a?: ReportGridNarrative, b?: ReportGridNarrative) => {
+  const key = narrativeSourceKey(field)
+  const source = a ? a[key] : 'default'
+  return source === (b ? b[key] : 'default') && (source === 'default' || a?.[field].trim() === b?.[field].trim())
+}
 
 export function recordScoreEdits(grid: ReportScoreGrid, draft: ReportGridDraft, values: ReportGridScore[], version: number) {
   const next = new Map(draft)
@@ -72,10 +87,11 @@ export function recordScoreEdits(grid: ReportScoreGrid, draft: ReportGridDraft, 
   return next
 }
 
-export function recordNarrativeEdit(grid: ReportScoreGrid, draft: ReportGridDraft, studentName: string, value: ReportGridNarrative, version: number) {
+export function recordNarrativeEdit(grid: ReportScoreGrid, draft: ReportGridDraft, studentName: string, value: ReportGridNarrative, fields: ReportNarrativeField[], version: number) {
   const existing = draft.get(value.studentId)
   const previous = existing?.kind === 'narrative' ? existing.previous : grid.narratives.find(n => n.studentId === value.studentId)
-  return new Map(draft).set(value.studentId, { kind: 'narrative', studentId: value.studentId, studentName, previous, value, version })
+  const editedFields = [...new Set([...(existing?.kind === 'narrative' ? existing.fields : []), ...fields])]
+  return new Map(draft).set(value.studentId, { kind: 'narrative', studentId: value.studentId, studentName, previous, value, fields: editedFields, version })
 }
 
 export function displayGrid(grid: Pick<ReportScoreGrid, 'cps' | 'scores' | 'narratives'>, draft: ReportGridDraft) {
@@ -83,7 +99,16 @@ export function displayGrid(grid: Pick<ReportScoreGrid, 'cps' | 'scores' | 'narr
   const scores = new Map(grid.scores.map(score => [scoreKey(score.studentId, score.cpId), score]))
   const narratives = new Map(grid.narratives.map(narrative => [narrative.studentId, narrative]))
   for (const edit of draft.values()) {
-    if (edit.kind === 'narrative') narratives.set(edit.studentId, edit.value)
+    if (edit.kind === 'narrative') {
+      const current = narratives.get(edit.studentId)
+      const displayed = { ...edit.value, ...current }
+      for (const field of edit.fields) {
+        const key = narrativeSourceKey(field)
+        displayed[field] = edit.value[field]
+        displayed[key] = edit.value[key]
+      }
+      narratives.set(edit.studentId, displayed)
+    }
     else {
       const cp = cps.get(edit.cpKey)
       if (cp?.label === edit.cpLabel) scores.set(scoreKey(edit.studentId, cp.id), { studentId: edit.studentId, cpId: cp.id, value: edit.value })
@@ -107,7 +132,7 @@ export function prepareGridSave(grid: ReportScoreGrid, draft: ReportGridDraft) {
   const students = new Set(grid.students.map(student => student.id))
   const locked = new Set(grid.lockedStudentIds)
   const scores: ReportGridScore[] = []
-  const narratives: ReportGridNarrative[] = []
+  const narratives: ReportNarrativePatch[] = []
   const conflicts: ReportGridConflict[] = []
 
   for (const [key, edit] of draft) {
@@ -130,11 +155,23 @@ export function prepareGridSave(grid: ReportScoreGrid, draft: ReportGridDraft) {
       scores.push({ studentId: edit.studentId, cpId: cp.id, value: edit.value })
     } else {
       const current = storedNarratives.get(edit.studentId)
-      if (!sameText(current, edit.previous) && !sameText(current, edit.value)) {
+      if (edit.fields.some(field => !sameField(field, current, edit.previous) && !sameField(field, current, edit.value))) {
         conflicts.push({ key, edit, keep: { ...edit, previous: current }, current: narrativeText(current) })
         continue
       }
-      narratives.push({ studentId: edit.studentId, strength: edit.value.strength.trim(), growth: edit.value.growth.trim() })
+      const patch: ReportNarrativePatch = { studentId: edit.studentId }
+      for (const field of edit.fields) {
+        const key = narrativeSourceKey(field)
+        if (edit.value[key] && !sameField(field, current, edit.value)) {
+          patch[key] = edit.value[key]
+          if (patch[key] !== 'default') patch[field] = edit.value[field].trim()
+        }
+      }
+      if (!patch.strengthSource && !patch.growthSource) {
+        if (current?.reviewedRevision !== -1) continue
+        patch.reviewOnly = true
+      }
+      narratives.push(patch)
     }
   }
   return { scores, narratives, conflicts }
@@ -151,7 +188,7 @@ export function advanceGridDraft(current: ReportGridDraft, submitted: ReportGrid
   return remaining
 }
 
-export function applySavedGrid(grid: ReportScoreGrid, saved: Pick<ReportScoreGrid, 'period' | 'cps'>, scores: ReportGridScore[], narratives: ReportGridNarrative[]) {
+export function applySavedGrid(grid: ReportScoreGrid, saved: Pick<ReportScoreGrid, 'period' | 'cps'>, scores: ReportGridScore[], narratives: ReportNarrativePatch[]) {
   const currentCPs = new Map(saved.cps.map(cp => [cpKey(cp), cp.id]))
   const newIDs = new Map(grid.cps.map(cp => [cp.id, currentCPs.get(cpKey(cp)) ?? cp.id]))
   const scoreRows = new Map<string, ReportGridScore>()
@@ -161,6 +198,14 @@ export function applySavedGrid(grid: ReportScoreGrid, saved: Pick<ReportScoreGri
   }
   const changedStudents = new Set(scores.map(score => score.studentId))
   const narrativeRows = new Map(grid.narratives.map(n => [n.studentId, changedStudents.has(n.studentId) ? { ...n, reviewedRevision: -1 } : n]))
-  for (const narrative of narratives) narrativeRows.set(narrative.studentId, { ...narrative, reviewedRevision: saved.period.revision })
+  for (const { studentId, strength, growth, strengthSource, growthSource } of narratives) {
+    const narrative = { studentId, strength, growth, strengthSource, growthSource }
+    const existing = narrativeRows.get(narrative.studentId)
+    narrativeRows.set(narrative.studentId, {
+      ...existing, studentId, strength: strength ?? existing?.strength ?? '', growth: growth ?? existing?.growth ?? '',
+      strengthSource: strengthSource ?? (existing ? existing.strengthSource : 'default'),
+      growthSource: growthSource ?? (existing ? existing.growthSource : 'default'), reviewedRevision: saved.period.revision,
+    })
+  }
   return { ...grid, ...saved, scores: [...scoreRows.values()], narratives: [...narrativeRows.values()] }
 }

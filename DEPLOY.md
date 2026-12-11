@@ -211,6 +211,18 @@ admin memilih penyedia dan ID model melalui **Rapor → Pengaturan → Bantuan A
 Gunakan model yang mendukung keluaran JSON terstruktur. Tanpa kredensial,
 seluruh pengisian nilai, deskripsi manual, finalisasi, dan cetak tetap tersedia.
 
+Untuk penyedia lain, pilih **OpenAI-compatible** lalu isi URL HTTPS publik,
+ID model, dan API key pada pengaturan yang sama. LMS menerima base URL dan
+URL lengkap Chat Completions. API key disimpan terenkripsi dan tidak ditampilkan
+kembali. Gunakan `REPORT_AI_ENCRYPTION_KEY` yang stabil dengan minimal 32 karakter
+untuk memisahkan kunci enkripsi AI dari `JWT_REFRESH_SECRET`. Jika variabel
+opsional ini kosong, LMS menggunakan secret refresh. Setelah mengganti secret
+yang dipakai, masukkan kembali API key melalui akun admin.
+
+Pilihan sumber deskripsi draf menambah kolom pada data rapor. Deskripsi lama
+tetap dipakai sampai guru memilih sumber baru untuk bagian yang bersangkutan.
+Simpan cadangan produksi sebelum menjalankan migrasi penambahan kolom.
+
 Migrasi menambah tabel `report_*` dan tidak mengonversi atau menimpa nilai tema
 lama. Lakukan backup penuh sebelum rilis sesuai prosedur di dokumen ini. Font,
 logo, dan layout cetak dibundel dalam binary; server tidak memerlukan Microsoft

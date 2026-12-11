@@ -2,9 +2,15 @@ import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
 import { saveFixtureGradeCP } from './report-grade-cp-fixture'
 
+test.use({ serviceWorkers: 'block' })
+
 test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', async ({ page, request, context }) => {
   test.skip(process.env.E2E_RAPOR_ISOLATED !== '1', 'Requires a fresh TestReportBrowserServer in-memory fixture.')
+  test.setTimeout(60_000)
   expect(await (await request.get('/__report-audit')).json()).toMatchObject({ isolated: true, storage: 'memory' })
+  await page.route('**/api/rapor-sumatif/ai/settings', route => route.fulfill({
+    json: { provider: 'compatible', model: 'test-model', compatibleConfigured: true, endpoint: 'https://model.example.test/v1' },
+  }))
   await context.addInitScript(() => localStorage.setItem('pkbmti-lms-install-prompt:last-dismissed-at', String(Date.now())))
   const cases = JSON.parse(readFileSync(new URL('../../backend/cmd/server/testdata/report_narrative_cases.json', import.meta.url), 'utf8'))
   const example = cases.find((row: { name: string }) => row.name === 'five CP selects two each')
@@ -51,7 +57,9 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   expect(subject).toMatchObject({ strength: example.strength, growth: example.growth, score: 83 })
   const custom = 'Deskripsi manual lama: Ananda sangat baik dalam membaca Indonesia, sesuai catatan tutor.'
   const customGrowth = 'Pendampingan lama tetap disimpan persis.'
+  await page.getByRole('button', { name: 'Edit manual Capaian Siswa A', exact: true }).click()
   await page.getByLabel('Capaian Siswa A', { exact: true }).fill(custom)
+  await page.getByRole('button', { name: 'Edit manual Penguatan Siswa A', exact: true }).click()
   await page.getByLabel('Penguatan Siswa A', { exact: true }).fill(customGrowth)
   await save()
   await page.reload()
@@ -62,8 +70,9 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue(custom)
   await expect(page.getByLabel('Penguatan Siswa A', { exact: true })).toHaveValue(customGrowth)
 
-  await page.getByRole('button', { name: 'Susun ulang deskripsi Siswa A', exact: true }).click()
-  await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue('Ananda menunjukkan penguasaan yang baik dalam hal membaca huruf, suku kata, dan kata serta menggambar benda.')
+  await page.getByRole('button', { name: 'Default Capaian Siswa A', exact: true }).click()
+  await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue('Ananda menunjukkan penguasaan yang baik dalam hal membaca huruf, suku kata, dan kata dan menggambar benda.')
+  await expect(page.getByLabel('Penguatan Siswa A', { exact: true })).toHaveValue(customGrowth)
   grid = await getGrid()
   expect(grid.narratives[0]).toMatchObject({ studentId: studentA.id, strength: custom, growth: customGrowth })
   // Discard the regenerated draft; the old stored text must still return.
@@ -146,4 +155,35 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   await expect(otherB).toHaveValue('83')
   await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 S' })
   await expect(otherB).toHaveValue('83')
+
+  await page.getByRole('button', { name: 'Nilai & deskripsi', exact: true }).click()
+  await selectClass()
+  const beforeAI = await getGrid()
+  const aiStrength = 'Ananda membaca dengan lancar dan memahami isi teks.'
+  await page.route('**/api/rapor-sumatif/ai/suggest?*', route => route.fulfill({
+    json: { strength: aiStrength, growth: 'Saran ini tidak boleh mengganti penguatan.', revision: beforeAI.period.revision },
+  }))
+  const aiButton = page.getByRole('button', { name: 'Generate AI Capaian Siswa A', exact: true })
+  await aiButton.click()
+  await page.getByRole('button', { name: 'Batal', exact: true }).click()
+  await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue(custom)
+  await aiButton.click()
+  await expect(page.getByRole('dialog', { name: 'Tinjau saran AI' }).getByLabel('Penguatan', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Terapkan pada draf' }).click()
+  await save()
+  expect((await getGrid()).narratives).toContainEqual(expect.objectContaining({
+    studentId: studentA.id, strength: aiStrength, strengthSource: 'ai', growth: customGrowth,
+  }))
+  await page.getByRole('button', { name: 'Default Capaian Siswa A', exact: true }).click()
+  await save()
+  const afterDefault = await getGrid()
+  expect(afterDefault.narratives).toContainEqual(expect.objectContaining({
+    studentId: studentA.id, strength: aiStrength, strengthSource: 'default', growth: customGrowth,
+  }))
+  expect(afterDefault.scores).toEqual(beforeAI.scores)
+
+  await page.getByRole('button', { name: 'Pemeriksaan & cetak', exact: true }).click()
+  await page.getByLabel('Peserta didik rapor').selectOption(studentA.id)
+  await page.getByRole('button', { name: 'Edit manual Capaian Bahasa Indonesia', exact: true }).click()
+  await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toBeEditable()
 })

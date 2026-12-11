@@ -68,6 +68,7 @@ test('penugasan CP jenjang sampai rapor terbit dan PDF kelas', async ({ page, br
       await homeroomScore.fill('81')
       await expect(teacher.getByRole('status').getByText('Menyimpan perubahan…', { exact: true })).toBeVisible()
       await homeroomScore.fill('82.5')
+      await teacher.getByRole('button', { name: 'Edit manual Capaian Siswa A', exact: true }).click()
       await teacher.getByLabel('Capaian Siswa A', { exact: true }).fill(savedDescription)
     } finally {
       releaseScoreSave()
@@ -167,6 +168,7 @@ test('penugasan CP jenjang sampai rapor terbit dan PDF kelas', async ({ page, br
   await page.getByLabel('Siswa A CP 2', { exact: true }).fill('85.5')
   await page.getByLabel('Siswa B CP 1', { exact: true }).fill('90')
   await page.getByLabel('Siswa B CP 2', { exact: true }).fill('80')
+  await page.getByRole('button', { name: 'Edit manual Capaian Siswa A', exact: true }).click()
   await page.getByLabel('Capaian Siswa A', { exact: true }).fill('Ananda mampu membaca teks dan menulis kalimat sederhana.')
   await page.getByRole('button', { name: 'Simpan nilai', exact: true }).click()
   await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue('Ananda mampu membaca teks dan menulis kalimat sederhana.')

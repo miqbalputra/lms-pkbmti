@@ -6,7 +6,7 @@ import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select } from '../components/ui/select'
 import { downloadFile, request, type ApiError } from '../lib/api'
-import { advanceGridDraft, applySavedGrid, displayGrid, gridEditText, prepareGridSave, recordNarrativeEdit, recordScoreEdits, type ReportGridConflict, type ReportGridDraft, type ReportGridNarrative, type ReportGridScore, type ReportScoreGrid } from '../lib/report-grid-draft'
+import { advanceGridDraft, applySavedGrid, displayGrid, gridEditText, narrativeSourceKey, prepareGridSave, recordNarrativeEdit, recordScoreEdits, type ReportGridConflict, type ReportGridDraft, type ReportGridNarrative, type ReportGridScore, type ReportNarrativeField, type ReportScoreGrid } from '../lib/report-grid-draft'
 import { automaticReportNarrative, type ReportGradeScale } from '../lib/report-narrative'
 import { useReportAutosave } from '../lib/useReportAutosave'
 import { ReportAttendancePanel, type ReportAttendanceActions } from '../components/ReportAttendancePanel'
@@ -23,7 +23,21 @@ import { useNavigate } from 'react-router-dom'
 type Student = { id: string; nama: string; nis: string; nisn: string; kelasId?: string }
 type ClassRow = { id: string; jenjang: number; namaRombel: string; tahunAjaranId: string; waliKelasId?: string; pokjar?: { namaPokjar: string; tipe: string }; tahunAjaran: { id: string; namaTahunAjaran: string; isAktif: boolean } }
 type Subject = { mapelId: string; name: string; group: string }
-type ReportSuggestion = { studentId: string; strength: string; growth?: string }
+type ReportSuggestion = { studentId: string; strength: string; growth?: string; field?: ReportNarrativeField }
+type NarrativeAction = 'manual' | 'ai' | 'default'
+type NarrativeTarget = { studentId: string; field: ReportNarrativeField }
+const narrativeLabel = { strength: 'Capaian', growth: 'Penguatan' }
+const narrativeInputId = (id: string, field: ReportNarrativeField) => 'report-description-' + field + '-' + id
+
+function NarrativeActions({ label, disableAI, disableDefault, onAction }: {
+  label: string; disableAI: boolean; disableDefault?: boolean; onAction: (action: NarrativeAction) => void
+}) {
+  return <div className="flex flex-wrap gap-1">
+    <Button size="sm" variant="outline" aria-label={'Edit manual ' + label} onClick={() => onAction('manual')}>Edit manual</Button>
+    <Button size="sm" variant="outline" aria-label={'Generate AI ' + label} disabled={disableAI} onClick={() => onAction('ai')}>Generate AI</Button>
+    <Button size="sm" variant="outline" aria-label={'Default ' + label} disabled={disableDefault} onClick={() => onAction('default')}>Default</Button>
+  </div>
+}
 type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string; mathGradeScale: ReportGradeScale; otherGradeScale: ReportGradeScale }
 type Period = { id: string; revision: number }
 type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; excel?: ReportExcelState }
@@ -114,7 +128,10 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const [previewURL, setPreviewURL] = useState('')
   const [previewName, setPreviewName] = useState('')
   const previewRef = useRef('')
-  const [ai, setAI] = useState({ provider: '', model: '', geminiConfigured: false, openaiConfigured: false })
+  const [ai, setAI] = useState({ provider: '', model: '', endpoint: '', geminiConfigured: false, openaiConfigured: false, compatibleConfigured: false })
+  const [aiKey, setAIKey] = useState('')
+  const [editingNarrative, setEditingNarrative] = useState<NarrativeTarget | null>(null)
+  const [pendingNarrative, setPendingNarrative] = useState<(NarrativeTarget & { mapelId: string; action: NarrativeAction }) | null>(null)
   const [suggestion, setSuggestion] = useState<ReportSuggestion | null>(null)
   const [suggestionQueue, setSuggestionQueue] = useState<ReportSuggestion[]>([])
   const [aiProgress, setAIProgress] = useState<{ done: number; total: number } | null>(null)
@@ -150,7 +167,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const isArchived = semesterArchived || !activeReportYear
   const canEditGradeScales = isAdmin && !readOnly && !!year
   const gradeScalesOpen = tab === 'rentang' && canEditGradeScales
-  const canUseAI = !!ai.model && (ai.provider === 'gemini' && ai.geminiConfigured || ai.provider === 'openai' && ai.openaiConfigured)
+  const canUseAI = !!ai.model && (ai.provider === 'gemini' && ai.geminiConfigured || ai.provider === 'openai' && ai.openaiConfigured || ai.provider === 'compatible' && ai.compatibleConfigured)
   const settingsLocked = periodConfigLocked || records.some(r => ['final', 'published'].includes(r.status))
   const hasChanges = dirty || aiDirty
   const inputsBusy = busy && saving !== 'automatic'
@@ -179,7 +196,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     return result
   }, [scores])
   const completedScores = cps.length ? scoreStudents.filter(student => cps.every(cp => scoreValue(student.id, cp.id) !== null)).length : 0
-  const pendingReviews = narratives.filter(n => n.reviewedRevision === -1 && !gridDraft.has(n.studentId)).length
+  const pendingReviews = narratives.filter(n => narrativeNeedsReview(n)).length
   const scoresOpen = tab === 'nilai'
   const formValidation = !dirty ? '' : scoresOpen && scores.some(score => !validScore(score.value))
     ? 'Nilai harus berupa angka 0–100.'
@@ -192,10 +209,10 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     tab === 'rapor' && canManage && !!doc && !locked(studentId) ||
     tab === 'pengaturan' && canManage && !!config && !settingsLocked
   )
-  const aiValidation = aiDirty && (ai.model.length > 100 || /[ /?#\\]/.test(ai.model)) ? 'ID model AI tidak valid.' : ''
-  const canSaveAI = tab === 'pengaturan' && isAdmin && aiDirty && !aiValidation
-  useReportAutosave(!readOnly && !isArchived && !busy && !saveError && (canSaveForm || canSaveAI), editVersion,
-    () => saveCurrent(true, canSaveForm && canSaveAI ? 'all' : canSaveForm ? 'form' : 'ai'))
+  const aiValidation = aiDirty && (ai.model.length > 100 || /[\s?#\\]/.test(ai.model) || ai.provider !== 'compatible' && ai.model.includes('/'))
+    ? 'ID model AI tidak valid.' : ''
+  useReportAutosave(!readOnly && !isArchived && !busy && !saveError && canSaveForm, editVersion,
+    () => saveCurrent(true, 'form'))
   const saveStatus = saving ? 'Menyimpan perubahan…' : busy ? 'Sedang memproses…'
     : hasChanges ? saveError ? 'Belum disimpan' : formValidation || aiValidation || (tab === 'rentang' ? 'Ada aturan yang belum tersimpan.' : tab === 'presensi' ? 'Ada rekap yang belum tersimpan.' : 'Menunggu simpan otomatis…')
     : saved === 'automatic' ? 'Tersimpan otomatis' : saved ? 'Tersimpan' : 'Belum ada perubahan'
@@ -272,7 +289,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   }
   function resetGrid() {
     gridRef.current = null
-    setGrid(null); updateGridDraft(new Map()); setGridConflicts([])
+    setGrid(null); updateGridDraft(new Map()); setGridConflicts([]); setEditingNarrative(null)
   }
   async function loadGrid() {
     if (!mapelId) return
@@ -297,6 +314,15 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     }).catch(e => { if (!cancelled) setGridError(e.message) }).finally(() => { if (!cancelled) setGridLoading(false) })
     return () => { cancelled = true; controller.abort() }
   }, [mapelId, qs, scoresOpen])
+
+  useEffect(() => {
+    if (!pendingNarrative || pendingNarrative.mapelId !== mapelId || !scoresOpen) return
+    if (!grid && !gridError || gridLoading) return
+    setPendingNarrative(null)
+    if (grid && canWrite && !isArchived && !locked(pendingNarrative.studentId)) {
+      actOnNarrative(pendingNarrative.studentId, pendingNarrative.field, pendingNarrative.action)
+    }
+  }, [pendingNarrative, mapelId, scoresOpen, grid, gridLoading, gridError, canWrite, isArchived]) // eslint-disable-line react-hooks/exhaustive-deps -- run once for the requested, loaded grid
 
   async function loadDocument(afterEdit?: number) {
     if (!studentId || !canManage && !readOnly) return
@@ -333,7 +359,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     } finally { setBusy(false) }
   }
   function changeFilter(action: () => void) {
-    leave(() => { setDirty(false); setSaved(false); action() })
+    leave(() => { setDirty(false); setSaved(false); setPendingNarrative(null); action() })
   }
   function cancelDocumentRequest() { ++documentRequest.current; documentController.current?.abort() }
   function invalidateReport() {
@@ -406,8 +432,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     await refreshPeriod(version).catch(() => undefined)
   }
   async function saveAI(version: number) {
-    const updated: typeof ai = await request('/rapor-sumatif/ai/settings', token, 'PUT', { provider: ai.provider, model: ai.model })
-    if (aiEdit.current === version) { setAI(updated); setAIDirty(false) }
+    const updated: typeof ai = await request('/rapor-sumatif/ai/settings', token, 'PUT', { provider: ai.provider, model: ai.model, endpoint: ai.endpoint, apiKey: aiKey })
+    if (aiEdit.current === version) { setAI(updated); setAIKey(''); setAIDirty(false) }
   }
   function saveCurrent(automatic = false, section: 'form' | 'ai' | 'all' = 'all') {
     if (!saveInFlight.current) {
@@ -455,7 +481,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       else if (tab === 'presensi') await attendanceActions.current?.discard()
       else if (gradeCPOpen) await gradeCPActions.current?.discard()
     }
-    if (aiDirty) { setAI(await request('/rapor-sumatif/ai/settings', token)); setAIDirty(false) }
+    if (aiDirty) { setAI(await request('/rapor-sumatif/ai/settings', token)); setAIKey(''); setAIDirty(false) }
     setDirty(false); setSaveError('')
   }
   function markEdited() {
@@ -476,16 +502,34 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     const value = raw.trim() === '' ? null : Number(raw)
     updateScores([{ studentId: id, cpId, value }])
   }
-  function changeNarrative(id: string, changes: Partial<Pick<ReportGridNarrative, 'strength' | 'growth'>> = {}) {
+  function changeNarrative(id: string, changes: Partial<Omit<ReportGridNarrative, 'studentId'>> = {}) {
     const student = grid?.students.find(row => row.id === id)
     if (!grid || !student) return
     const pending = draftRef.current.get(id)
     const existing = pending?.kind === 'narrative' ? pending.value : grid.narratives.find(row => row.studentId === id)
-    const next = { studentId: id, ...(existing || automaticNarrative(id)), ...changes }
-    updateGridDraft(recordNarrativeEdit(grid, draftRef.current, student.nama, next, markEdited()))
+    const next: ReportGridNarrative = { ...(existing ?? { studentId: id, strength: '', growth: '', strengthSource: 'default', growthSource: 'default' }), ...changes }
+    const fields = (['strength', 'growth'] as const).filter(field => !!changes[narrativeSourceKey(field)])
+    updateGridDraft(recordNarrativeEdit(grid, draftRef.current, student.nama, next, fields, markEdited()))
   }
   function editNarrative(id: string, field: 'strength' | 'growth', value: string) {
-    changeNarrative(id, { [field]: value })
+    changeNarrative(id, { [field]: value, [narrativeSourceKey(field)]: 'manual' })
+  }
+  function narrativeNeedsReview(n: ReportGridNarrative) {
+    return n.reviewedRevision === -1 && !gridDraft.has(n.studentId) && (n.strengthSource !== 'default' || n.growthSource !== 'default' && !!n.growth)
+  }
+  function actOnNarrative(id: string, field: ReportNarrativeField, action: NarrativeAction) {
+    setEditingNarrative(action === 'manual' ? { studentId: id, field } : null)
+    setFocusTarget(narrativeInputId(id, field))
+    if (action === 'default') changeNarrative(id, { [narrativeSourceKey(field)]: 'default' })
+    if (action === 'ai') void run(() => suggest(id, field))
+  }
+  function actFromReport(id: string, subject: string, field: ReportNarrativeField, action: NarrativeAction) {
+    leave(() => {
+      resetGrid()
+      setMapelId(subject)
+      setTab('nilai')
+      setPendingNarrative({ studentId: id, mapelId: subject, field, action })
+    })
   }
   function automaticNarrative(id: string) {
     return grid ? automaticReportNarrative(cps, scores.filter(score => score.studentId === id), grid.gradeScale) : { strength: '', growth: '' }
@@ -553,10 +597,12 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     setDirty(next.size > 0)
     setEditVersion(value => value + 1)
   }
-  async function suggest(id: string) {
+  async function suggest(id: string, field: ReportNarrativeField) {
     if (dirty) throw new Error('Simpan perubahan sebelum meminta saran AI')
     const result = await request('/rapor-sumatif/ai/suggest?' + qs + '&mapelId=' + mapelId, token, 'POST', { studentId: id })
-    setSuggestion({ studentId: id, strength: result.strength, growth: result.growth || undefined })
+    if (result.revision !== gridRef.current?.period.revision) throw new Error('Nilai sudah berubah. Muat ulang kisi sebelum meminta saran AI.')
+    if (!result[field]?.trim()) throw new Error('Belum ada nilai CP yang sesuai untuk deskripsi ini.')
+    setSuggestion({ studentId: id, strength: result.strength, growth: result.growth || undefined, field })
   }
   async function showPDF(kind: string, all = false, version = 0) {
     if (hasChanges) throw new Error('Simpan perubahan sebelum membuka cetakan')
@@ -756,8 +802,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             {cps.length > 0 && <dl className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{cps.map((cp, i) => <div key={cp.id} className="rounded-md border p-3 text-sm"><dt className="font-semibold">CP {i + 1}</dt><dd className="break-words">{cp.label}</dd></div>)}</dl>}
           </section>}
           {mapelId && cps.length > 0 && <><p className="text-sm text-muted-foreground">Nilai rapor adalah rata-rata CP yang terisi, dibulatkan. Tempel blok angka dari Excel ke sel nilai pertama.</p>
-            <details className="rounded-lg border bg-muted/30 p-3 text-sm"><summary className="cursor-pointer font-semibold">Bantuan deskripsi otomatis dan manual</summary><p className="mt-2 text-sm text-muted-foreground">Deskripsi otomatis dirangkai dari hasil nilai CP tertinggi dan terendah. Jika hanya satu nilai terisi, sistem menampilkan capaian saja. Tinjau hasilnya setelah mengisi nilai.</p>
-            <p className="text-sm text-muted-foreground">Untuk memperbarui deskripsi draf, pilih “Susun ulang dari CP” di baris siswa, lalu tinjau hasilnya. Perubahan disimpan otomatis. Rapor final dan terbit tetap memakai versi yang sudah dibekukan.</p></details>
+            <details className="rounded-lg border bg-muted/30 p-3 text-sm"><summary className="cursor-pointer font-semibold">Bantuan deskripsi otomatis dan manual</summary><p className="mt-2 text-sm text-muted-foreground">Capaian otomatis memakai nilai CP tertinggi. Penguatan mengikuti kategori nilai yang dipilih admin. Tinjau deskripsi setelah mengisi nilai.</p>
+            <p className="text-sm text-muted-foreground">Pilih Edit manual untuk mengubah teks, Generate AI untuk meninjau saran, atau Default untuk mengikuti nilai CP. Perubahan draf disimpan otomatis.</p></details>
             {canUseAI && canWrite && !isArchived && !gridLoading && !gridError && <Button variant="outline" disabled={busy || dirty || scores.every(score => score.value === null)} onClick={() => void run(suggestClass)}>Bantu AI satu kelas</Button>}
           </>}
         </Card>
@@ -769,10 +815,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           const values = cps.map(cp => scoreValue(student.id, cp.id)).filter((v): v is number => v !== null)
           const savedNarrative = narratives.find(n => n.studentId === student.id)
           const automatic = automaticNarrative(student.id)
-          const narrative = savedNarrative || automatic
           const showGrowth = locked(student.id) ? !!savedNarrative?.growth : !!automatic.growth
-          const growth = locked(student.id) || gridDraft.has(student.id) ? narrative.growth : narrative.growth || automatic.growth
-          const needsReview = savedNarrative?.reviewedRevision === -1 && !gridDraft.has(student.id)
+          const needsReview = savedNarrative && narrativeNeedsReview(savedNarrative)
           const disabled = !canWrite || inputsBusy || isArchived || gridLoading || gridConflicts.length > 0 || locked(student.id)
           return <tr key={student.id} className="border-t align-top"><td className="p-2 font-medium">{student.nama}<div className="text-xs text-muted-foreground">NIS {student.nis}{locked(student.id) ? ' · final' : ''}</div></td>{cps.map((cp, ci) => <td key={ci} className="p-1"><Input aria-required="true" className={scoreValue(student.id, cp.id) === null ? requiredClass + ' bg-amber-50 dark:bg-amber-950/20' : 'border-l-4 border-l-primary/25'} aria-label={`${student.nama} CP ${ci + 1}`} type="number" min="0" max="100" step="0.01" disabled={disabled} value={scoreValue(student.id, cp.id) ?? ''} onChange={e => { if (!e.target.validity.badInput) updateScore(student.id, cp.id, e.target.value) }} onPaste={e => {
             const raw = e.clipboardData.getData('text/plain'); if (!raw.includes('\t') && !raw.includes('\n')) return
@@ -782,9 +826,24 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             if (invalid) { setSaveError('Blok berisi nilai tidak valid. Gunakan angka 0–100; isian sebelumnya tetap ada.'); return }
             if (updates.length) updateScores(updates)
           }} /></td>)}<td className="p-2 text-center font-semibold">{values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : '—'}<div className="text-xs font-normal">{values.length}/{cps.length} CP</div></td><td className="space-y-2 p-2">
-            <textarea aria-label={'Capaian ' + student.nama} placeholder="Capaian otomatis muncul setelah nilai diisi" className={textClass} disabled={disabled} value={narrative.strength} onChange={e => editNarrative(student.id, 'strength', e.target.value)} />
-            {showGrowth && <textarea aria-label={'Penguatan ' + student.nama} placeholder="Kosongkan untuk memakai deskripsi otomatis" className={textClass} disabled={disabled} value={growth} onChange={e => editNarrative(student.id, 'growth', e.target.value)} />}
-            {needsReview && <p className="text-amber-700">Nilai atau CP berubah. Tinjau kembali deskripsi yang tersimpan.</p>}<div className="flex flex-wrap gap-2">{savedNarrative && !disabled && <Button size="sm" variant="outline" aria-label={'Susun ulang deskripsi ' + student.nama} title="Susun ulang deskripsi dari nilai CP." disabled={values.length === 0} onClick={() => changeNarrative(student.id, automatic)}>Susun ulang dari CP</Button>}{canUseAI && !disabled && <Button size="sm" variant="outline" disabled={dirty || values.length === 0} onClick={() => void run(() => suggest(student.id))}>Bantu AI</Button>}{needsReview && !disabled && <Button size="sm" variant="outline" onClick={() => changeNarrative(student.id)}>Tandai ditinjau</Button>}</div></td></tr>
+            {(['strength', 'growth'] as const).filter(field => field === 'strength' || showGrowth).map(field => {
+              const label = narrativeLabel[field] + ' ' + student.nama
+              const source = savedNarrative?.[narrativeSourceKey(field)]
+              const isDefault = !savedNarrative || source === 'default' || field === 'growth' && !savedNarrative.growth
+              const editing = editingNarrative?.studentId === student.id && editingNarrative.field === field
+              const value = editing && source === 'manual' ? savedNarrative![field]
+                : locked(student.id) ? savedNarrative?.[field] || '' : isDefault ? automatic[field] : savedNarrative?.[field] || ''
+              return <div key={field} className="space-y-1">
+                <Label htmlFor={narrativeInputId(student.id, field)}>{narrativeLabel[field]}</Label>
+                <textarea id={narrativeInputId(student.id, field)} aria-label={label} placeholder="Deskripsi otomatis muncul setelah nilai diisi"
+                  className={textClass} readOnly={disabled || !editing} maxLength={2000} value={value} onChange={e => editNarrative(student.id, field, e.target.value)} />
+                {!disabled && <NarrativeActions label={label} disableAI={!canUseAI || busy || dirty || !automatic[field]} disableDefault={isDefault && !editing}
+                  onAction={action => actOnNarrative(student.id, field, action)} />}
+              </div>
+            })}
+            {needsReview && <p className="text-amber-700">Nilai atau CP berubah. Tinjau kembali deskripsi yang tersimpan.</p>}
+            {needsReview && !disabled && <Button size="sm" variant="outline" onClick={() => changeNarrative(student.id)}>Tandai ditinjau</Button>}
+          </td></tr>
         })}</tbody></table></Card>}
         {mapelId && cps.length > 0 && !gridLoading && !gridError && <Card className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 p-3">
           <div className="text-sm"><p className="font-semibold">{completedScores} dari {scoreStudents.length} siswa sudah lengkap nilai CP</p>
@@ -815,7 +874,14 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           {docLoading && <p role="status" className="rounded-lg border p-4">Memuat nilai dan deskripsi terbaru untuk pemeriksaan…</p>}
           {docError && <div role="alert" className="space-y-2 rounded-lg border border-red-300 p-4 text-sm"><p>{docError}</p><Button variant="outline" disabled={busy} onClick={() => void run(loadDocument)}>Muat ulang pemeriksaan</Button></div>}
           {doc && <Card className="space-y-4 p-4"><div><h3 className="font-bold">{doc.student.nama}</h3><p className="mt-1 text-sm font-semibold text-primary">{statusLabels[reportStatus] || 'Draf'}</p>{record && record.version > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Riwayat versi final · Versi {record.version}</summary><div className="mt-2 flex flex-wrap gap-2">{Array.from({ length: record.version }, (_, i) => <Button key={i} variant="outline" size="sm" disabled={busy || dirty} onClick={() => void run(() => showPDF('rapor', false, i + 1))}>Lihat versi {i + 1}</Button>)}</div></details>}</div>
-            <table className="w-full text-sm"><thead><tr><th className="text-left">Mata pelajaran</th><th>Nilai</th><th className="text-left">Capaian kompetensi</th></tr></thead><tbody>{doc.subjects.map(m => <tr key={m.mapelId} className="border-t"><td className="p-2">{m.name}</td><td className="p-2 text-center">{m.score ?? '—'}{!finalStudent && !m.complete && <div className="whitespace-nowrap text-xs text-amber-700">{m.cpCount ? `${m.filledCpCount ?? 0} dari ${m.cpCount} CP terisi` : 'CP belum lengkap'}</div>}</td><td className="space-y-2 p-2"><p>{m.strength}</p>{m.growth && <p>{m.growth}</p>}{m.stale && <p className="text-amber-700">Perlu ditinjau</p>}</td></tr>)}</tbody></table>
+            <table className="w-full text-sm"><thead><tr><th className="text-left">Mata pelajaran</th><th>Nilai</th><th className="text-left">Capaian kompetensi</th></tr></thead><tbody>{doc.subjects.map(m => <tr key={m.mapelId} className="border-t"><td className="p-2">{m.name}</td><td className="p-2 text-center">{m.score ?? '—'}{!finalStudent && !m.complete && <div className="whitespace-nowrap text-xs text-amber-700">{m.cpCount ? `${m.filledCpCount ?? 0} dari ${m.cpCount} CP terisi` : 'CP belum lengkap'}</div>}</td><td className="space-y-2 p-2">
+              {(['strength', 'growth'] as const).filter(field => !!m[field]).map(field => <div key={field} className="space-y-1">
+                <p>{m[field]}</p>
+                {!busy && !finalStudent && !isArchived && !readOnly && canInput.includes(m.mapelId) && <NarrativeActions
+                  label={narrativeLabel[field] + ' ' + m.name} disableAI={!canUseAI} onAction={action => actFromReport(studentId, m.mapelId, field, action)} />}
+              </div>)}
+              {m.stale && <p className="text-amber-700">Perlu ditinjau</p>}
+            </td></tr>)}</tbody></table>
             <p className="text-sm">Ketidakhadiran: Sakit {doc.attendance.sakit} hari · Izin {doc.attendance.izin} hari · Tanpa keterangan {doc.attendance.alpa} hari</p>
             <p className="text-xs text-muted-foreground">Sumber presensi: {['final', 'published'].includes(record?.status || '') ? 'versi rapor yang sudah dibekukan' : doc.attendanceSource === 'manual' ? 'rekap manual dari catatan kertas' : doc.attendanceSource === 'historical' ? 'rekap historis hasil impor Excel' : doc.attendanceSource === 'excel' ? 'rekap dari template rapor' : 'otomatis dari presensi aplikasi'}. {doc.attendanceSource === 'manual' && canManage && !locked(studentId) && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => setTab('presensi')}>Isi / periksa rekap presensi</Button>}</p>
             <fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || locked(studentId)} className="space-y-3"><Label htmlFor="report-note">Catatan wali kelas <span className="text-xs text-muted-foreground">Opsional</span></Label><textarea id="report-note" aria-label="Catatan wali kelas" className={textClass} value={details.note} onChange={e => { setDetails({ ...details, note: e.target.value }); markEdited() }} />
@@ -867,7 +933,23 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           </section>
           <Button disabled={busy || !dirty} onClick={() => void saveCurrent(false, 'form').catch(() => {})}>Simpan pengaturan</Button>
         </fieldset></Card>
-        {isAdmin && <Card className="space-y-3 p-4"><h3 className="font-bold">Bantuan AI</h3><p className="text-sm">API key dikonfigurasi pada server. Gemini: {ai.geminiConfigured ? 'tersedia' : 'belum tersedia'} · OpenAI: {ai.openaiConfigured ? 'tersedia' : 'belum tersedia'}</p><Label>Penyedia</Label><Select aria-label={"Penyedia"} value={ai.provider} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, provider: e.target.value }); markAIEdited() }}><option value="">Nonaktif</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option></Select><Label>ID model</Label><Input aria-label={"ID model"} value={ai.model} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, model: e.target.value }); markAIEdited() }} placeholder="Model yang tersedia pada akun penyedia" /><Button disabled={busy || isArchived || !aiDirty} onClick={() => void saveCurrent(false, 'ai').catch(() => {})}>Simpan pengaturan AI</Button></Card>}
+        {isAdmin && <Card className="space-y-3 p-4">
+          <h3 className="font-bold">Bantuan AI</h3>
+          <Label htmlFor="report-ai-provider">Penyedia</Label>
+          <Select id="report-ai-provider" value={ai.provider} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, provider: e.target.value }); setAIKey(''); markAIEdited() }}>
+            <option value="">Nonaktif</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible</option>
+          </Select>
+          {ai.provider && <><Label htmlFor="report-ai-model">ID model</Label>
+            <Input id="report-ai-model" value={ai.model} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, model: e.target.value }); markAIEdited() }} placeholder="ID dari penyedia AI" /></>}
+          {ai.provider === 'compatible' && <>
+            <Label htmlFor="report-ai-endpoint">URL endpoint AI</Label>
+            <Input id="report-ai-endpoint" type="url" value={ai.endpoint} disabled={inputsBusy || isArchived} onChange={e => { setAI({ ...ai, endpoint: e.target.value }); markAIEdited() }} placeholder="https://api.penyedia.com/v1" />
+            <Label htmlFor="report-ai-key">API key</Label>
+            <Input id="report-ai-key" type="password" autoComplete="new-password" value={aiKey} disabled={inputsBusy || isArchived} onChange={e => { setAIKey(e.target.value); markAIEdited() }} placeholder={ai.compatibleConfigured ? 'Kosongkan untuk memakai key tersimpan' : 'Masukkan API key penyedia'} />
+          </>}
+          {(ai.provider === 'gemini' || ai.provider === 'openai') && <p className="text-sm text-muted-foreground">API key server {ai.provider === 'gemini' ? ai.geminiConfigured ? 'tersedia' : 'belum tersedia' : ai.openaiConfigured ? 'tersedia' : 'belum tersedia'}.</p>}
+          <Button disabled={busy || isArchived || !aiDirty} onClick={() => void saveCurrent(false, 'ai').catch(() => {})}>Simpan pengaturan AI</Button>
+        </Card>}
       </>}
       {tab === 'impor' && isAdmin && <Card className="space-y-4 p-4"><h3 className="font-bold">Impor workbook semester lalu</h3><p className="text-sm">Pilih kelas dan semester tujuan di atas. Data baru disimpan setelah pencocokan dan konfirmasi. Data yang sudah ada tidak ditimpa.</p><Input aria-label="Workbook rapor" type="file" accept=".xlsm,.xlsx" disabled={busy} onChange={e => void run(() => upload(e.target.files?.[0]))} />
         {importData && <><p className="text-sm">Sumber: {importData.preview.source?.year || 'tahun tidak dicantumkan'} · Semester {importData.preview.source?.semester || '—'} · Kelas {importData.preview.source?.class || '—'}</p><p>{importData.preview.students.length} siswa · {importData.preview.subjects.length} sheet mapel</p>{importData.preview.issues.map((v, i) => <p className="text-red-700" key={i}>{v}</p>)}<div className="space-y-2">{importData.preview.students.map(s => <div key={s.row} className="grid gap-2 sm:grid-cols-2"><span>{s.name} · NIS {s.nis} · NISN {s.nisn}</span><Select value={importStudents[s.row] || ''} onChange={e => setImportStudents({ ...importStudents, [s.row]: e.target.value })}><option value="">Cocokkan siswa...</option><option value="skip">Lewati siswa ini</option>{importData.students.map(pd => <option key={pd.id} value={pd.id}>{pd.nama} · {pd.nis}</option>)}</Select></div>)}</div><div className="space-y-2">{importData.preview.subjects.map(s => <div key={s.sheet}><Label>{s.sheet} · {s.labels.length} CP</Label><Select value={importSubjects[s.sheet] || ''} onChange={e => setImportSubjects({ ...importSubjects, [s.sheet]: e.target.value })}><option value="">Cocokkan mapel...</option><option value="skip">Lewati sheet ini</option>{importData.subjects.map(mp => <option key={mp.mapelId} value={mp.mapelId}>{mp.name}</option>)}</Select>{s.issues.map((v, i) => <p key={i} className="text-sm text-red-700">{v}</p>)}</div>)}</div><Button disabled={busy || dirty} onClick={() => void run(async () => { await request('/rapor-sumatif/import/' + importData.id + '/confirm?' + qs, token, 'POST', { revision: period.revision, students: importStudents, subjects: importSubjects }); setImportData(null); await refreshPeriod(); toast.success('Data historis berhasil diimpor') })}>Konfirmasi dan simpan impor</Button></>}
@@ -877,10 +959,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     {identityId && <StudentIdentitySheet key={identityId} studentId={identityId} token={token} onClose={() => setIdentityId('')} />}
     {suggestion && <div role="dialog" aria-modal="true" aria-label="Tinjau saran AI" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><Card className="w-full max-w-xl space-y-4 p-5">
       <p className="text-xs">{suggestionQueue.length + 1} saran menunggu tinjauan</p><h3 className="font-bold">Tinjau saran AI · {students.find(s => s.id === suggestion.studentId)?.nama}</h3>
-      <Label>Capaian yang dikuasai</Label><textarea aria-label="Capaian yang dikuasai" className={textClass} value={suggestion.strength} onChange={e => setSuggestion({ ...suggestion, strength: e.target.value })} />
-      {suggestion.growth !== undefined && <><Label>Penguatan</Label><textarea aria-label="Penguatan" className={textClass} value={suggestion.growth} onChange={e => setSuggestion({ ...suggestion, growth: e.target.value })} /></>}
+      {suggestion.field !== 'growth' && <><Label>Capaian yang dikuasai</Label><textarea aria-label="Capaian yang dikuasai" className={textClass} maxLength={2000} value={suggestion.strength} onChange={e => setSuggestion({ ...suggestion, strength: e.target.value })} /></>}
+      {suggestion.field !== 'strength' && suggestion.growth !== undefined && <><Label>Penguatan</Label><textarea aria-label="Penguatan" className={textClass} maxLength={2000} value={suggestion.growth} onChange={e => setSuggestion({ ...suggestion, growth: e.target.value })} /></>}
       <p className="text-xs text-muted-foreground">Periksa isinya sebelum menerapkan. Deskripsi draf disimpan otomatis setelah diterapkan.</p><div className="flex gap-2"><Button onClick={() => {
-        changeNarrative(suggestion.studentId, { strength: suggestion.strength, ...(suggestion.growth === undefined ? {} : { growth: suggestion.growth }) })
+        changeNarrative(suggestion.studentId, {
+          ...(suggestion.field === 'growth' ? {} : { strength: suggestion.strength, strengthSource: 'ai' }),
+          ...(suggestion.field === 'strength' || suggestion.growth === undefined ? {} : { growth: suggestion.growth, growthSource: 'ai' }),
+        })
         setSuggestion(suggestionQueue[0] || null); setSuggestionQueue(rows => rows.slice(1))
       }}>Terapkan pada draf</Button><Button variant="outline" onClick={() => { setSuggestion(null); setSuggestionQueue([]) }}>Batal</Button></div>
     </Card></div>}
