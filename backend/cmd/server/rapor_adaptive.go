@@ -32,7 +32,6 @@ func reportDescriptionLines(p *gofpdf.Fpdf, t reportTemplate, text string) ([]st
 
 func reportMergeSingleDescriptions(t reportTemplate, values map[string]string) reportTemplate {
 	replacements := map[string]string{}
-	centered := map[string]bool{}
 	for _, row := range reportSubjectRows {
 		if values[fmt.Sprintf("C%d", row)] == "" || strings.TrimSpace(values[fmt.Sprintf("N%d", row+1)]) != "" {
 			continue
@@ -40,7 +39,6 @@ func reportMergeSingleDescriptions(t reportTemplate, values map[string]string) r
 		address := fmt.Sprintf("N%d", row)
 		replacements[fmt.Sprintf("%s:AD%d", address, row)] = fmt.Sprintf("%s:AD%d", address, row+1)
 		replacements[fmt.Sprintf("N%d:AD%d", row+1, row+1)] = ""
-		centered[address] = true
 	}
 	if len(replacements) == 0 {
 		return t
@@ -55,17 +53,6 @@ func reportMergeSingleDescriptions(t reportTemplate, values map[string]string) r
 		}
 	}
 	t.Merges = merges
-	t.Cells = slices.Clone(t.Cells)
-	for i := range t.Cells {
-		cell := &t.Cells[i]
-		if centered[cell.Address] && cell.Style != nil && cell.Style.Alignment != nil {
-			style := *cell.Style
-			alignment := *style.Alignment
-			alignment.Vertical = "center"
-			style.Alignment = &alignment
-			cell.Style = &style
-		}
-	}
 	return t
 }
 
@@ -103,12 +90,21 @@ func reportPageFragment(t reportTemplate, rows []int, values map[string]string, 
 	f.Rows, f.Cells, f.Merges, f.Pictures = nil, nil, nil, nil
 	f.values = map[string]string{}
 	f.continuation = continued
+	f.signatureRow = 0
+	reportAppendFragment(&f, t, rows, values, heights)
+	return f
+}
+
+func reportAppendFragment(f *reportTemplate, t reportTemplate, rows []int, values map[string]string, heights []float64) {
 	indices := map[int]int{}
+	offset := len(f.Rows)
 	for i, row := range rows {
-		indices[row] = i + 1
+		indices[row] = offset + i + 1
 		f.Rows = append(f.Rows, heights[row-1])
 	}
-	f.signatureRow = indices[t.signatureRow]
+	if row := indices[t.signatureRow]; row != 0 {
+		f.signatureRow = row
+	}
 	for _, cell := range t.Cells {
 		col, row, _ := excelize.CellNameToCoordinates(cell.Address)
 		if target, ok := indices[row]; ok {
@@ -142,7 +138,6 @@ func reportPageFragment(t reportTemplate, rows []int, values map[string]string, 
 			f.Pictures = append(f.Pictures, pic)
 		}
 	}
-	return f
 }
 
 func reportRenderAdaptive(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, from, to, page int) int {
@@ -172,13 +167,164 @@ func reportRenderAdaptive(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 	for r := from; r <= headerEnd; r++ {
 		header = append(header, r)
 	}
+	blocks := reportAdaptiveBlocks(p, t, grown, d, values, headerEnd+1, to, from == 36)
+	count := 0
+	pageRows := append([]int(nil), header...)
+	pageValues := map[string]string{}
+	for k, v := range values {
+		pageValues[k] = v
+	}
+	heights := append([]float64(nil), grown.Rows...)
+	height := reportRowsHeight(pageRows, heights)
+	nextHeader := 25
+	flush := func() {
+		f := reportPageFragment(t, pageRows, pageValues, heights, from != 1 || count > 0)
+		reportRenderTemplate(p, f, d, 1, len(f.Rows), page+count)
+		count++
+		// Continuations repeat the table column headings, without the letterhead.
+		pageRows = nil
+		height = 0
+		if nextHeader > 0 {
+			pageRows = []int{nextHeader}
+			height = t.Rows[nextHeader-1] * 25.4 / 72
+		}
+		heights = append([]float64(nil), t.Rows...)
+		pageValues = map[string]string{}
+		for k, v := range values {
+			pageValues[k] = v
+		}
+	}
+	for _, block := range blocks {
+		nextHeader = 0
+		if block.rows[0] <= 41 {
+			nextHeader = 25
+		} else if block.rows[0] > 79 {
+			nextHeader = 43
+		}
+		bt := reportGrowDescriptions(p, t, block.values)
+		bh := reportRowsHeight(block.rows, bt.Rows)
+		repeated := false
+		for _, r := range block.rows {
+			repeated = repeated || slices.Contains(pageRows, r)
+		}
+		if (height+bh > reportBodyHeight || repeated) && len(pageRows) > 0 {
+			flush()
+		}
+		for k, v := range block.values {
+			_, r, _ := excelize.CellNameToCoordinates(k)
+			if slices.Contains(block.rows, r) {
+				pageValues[k] = v
+			}
+		}
+		for _, r := range block.rows {
+			pageRows = append(pageRows, r)
+			heights[r-1] = bt.Rows[r-1]
+		}
+		height += bh
+	}
+	if len(pageRows) > 0 {
+		flush()
+	}
+	return count
+}
+
+// The content starts at 16 mm; the footer starts at 285 mm.
+const reportBodyHeight = 263.0
+
+func reportRowsHeight(rows []int, heights []float64) float64 {
+	total := 0.0
+	for _, row := range rows {
+		total += heights[row-1]
+	}
+	return total * 25.4 / 72
+}
+
+// Drafts use the workbook's cell geometry but let subjects and summary rows
+// flow through the remaining space instead of reserving a page per section.
+func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, general, empower []ReportSubject) []reportTemplate {
+	t = reportStyledTemplate(t)
+	values := reportValues(d, t.Name)
+	grown := reportGrowDescriptions(p, t, values)
+	first := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17}
+	page := reportPageFragment(t, first, values, grown.Rows, false)
+	height := reportRowsHeight(first, grown.Rows)
+	var pages []reportTemplate
+
+	appendBlock := func(template reportTemplate, block reportRowBlock, heights []float64, repeatHeader, spacer int) {
+		needed := reportRowsHeight(block.rows, heights)
+		var before []int
+		if spacer != 0 {
+			before = []int{spacer}
+		}
+		gap := reportRowsHeight(before, heights)
+		if height+gap+needed > reportBodyHeight {
+			pages = append(pages, page)
+			var header []int
+			if repeatHeader != 0 {
+				header = []int{repeatHeader}
+			}
+			page = reportPageFragment(template, header, block.values, heights, true)
+			height = reportRowsHeight(header, heights)
+		} else if gap > 0 {
+			reportAppendFragment(&page, template, before, block.values, heights)
+			height += gap
+		}
+		reportAppendFragment(&page, template, block.rows, block.values, heights)
+		height += needed
+	}
+
+	for _, group := range []struct {
+		subjects []ReportSubject
+		label    int
+		slot     int
+	}{{general, 18, 0}, {empower, 37, 8}} {
+		for i, subject := range group.subjects {
+			sample := d
+			sample.Subjects = make([]ReportSubject, group.slot+1)
+			sample.Subjects[group.slot] = subject
+			subjectValues := reportValues(sample, t.Name)
+			template := reportMergeSingleDescriptions(t, subjectValues)
+			measured := reportGrowDescriptions(p, template, subjectValues)
+			row := reportSubjectRows[group.slot]
+			blocks := reportAdaptiveBlocks(p, template, measured, sample, subjectValues, row, row+1, false)
+			for j, block := range blocks {
+				if i == 0 && j == 0 {
+					block.rows = append([]int{group.label}, block.rows...)
+				}
+				heights := measured.Rows
+				if len(blocks) > 1 {
+					heights = reportGrowDescriptions(p, template, block.values).Rows
+				}
+				appendBlock(template, block, heights, 25, 0)
+			}
+		}
+	}
+
+	summary := reportSignatureTemplate(p, t, d)
+	summary = reportExtraTemplate(p, summary, d, values)
+	measured := reportGrowDescriptions(p, summary, values)
+	for i, block := range reportAdaptiveBlocks(p, summary, measured, d, values, 43, 70, true) {
+		repeatHeader := 0
+		if len(block.rows) == 1 && slices.Contains(summary.extraRows, block.rows[0]) {
+			repeatHeader = 43
+		}
+		spacer := 0
+		if i == 0 && len(general)+len(empower) > 0 {
+			spacer = 42 // The workbook leaves this row blank between tables.
+		}
+		appendBlock(summary, block, measured.Rows, repeatHeader, spacer)
+	}
+	return append(pages, page)
+}
+
+func reportAdaptiveBlocks(p *gofpdf.Fpdf, t, grown reportTemplate, d ReportDocument, values map[string]string, start, to int, summary bool) []reportRowBlock {
 	blocks := []reportRowBlock{}
-	for row := headerEnd + 1; row <= to; {
-		if from == 36 && row == 51 && d.Scope.Semester != "Genap" {
+	for row := start; row <= to; {
+		if summary && row == 51 && d.Scope.Semester != "Genap" {
 			row = 56
 			continue
 		}
-		if from == 36 && row == 43 {
+		if summary && row == 43 {
 			if !reportExtrasEnabled(d.Config) {
 				row = 46
 				continue
@@ -196,7 +342,7 @@ func reportRenderAdaptive(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 			}
 		}
 		end := row
-		if from == 36 {
+		if summary {
 			switch row {
 			case 43:
 				end = 44
@@ -255,72 +401,5 @@ func reportRenderAdaptive(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		blocks = append(blocks, reportRowBlock{rows, values})
 		row = end + 1
 	}
-	count := 0
-	pageRows := append([]int(nil), header...)
-	pageValues := map[string]string{}
-	for k, v := range values {
-		pageValues[k] = v
-	}
-	heights := append([]float64(nil), grown.Rows...)
-	height := 0.0
-	for _, r := range pageRows {
-		height += heights[r-1] * 25.4 / 72
-	}
-	nextHeader := 25
-	flush := func() {
-		f := reportPageFragment(t, pageRows, pageValues, heights, from != 1 || count > 0)
-		reportRenderTemplate(p, f, d, 1, len(f.Rows), page+count)
-		count++
-		// Continuations repeat the table column headings, without the letterhead.
-		pageRows = nil
-		height = 0
-		if nextHeader > 0 {
-			pageRows = []int{nextHeader}
-			height = t.Rows[nextHeader-1] * 25.4 / 72
-		}
-		heights = append([]float64(nil), t.Rows...)
-		pageValues = map[string]string{}
-		for k, v := range values {
-			pageValues[k] = v
-		}
-	}
-	for _, block := range blocks {
-		nextHeader = 0
-		if block.rows[0] <= 41 {
-			nextHeader = 25
-		} else if block.rows[0] > 79 {
-			nextHeader = 43
-		}
-		bt := reportGrowDescriptions(p, t, block.values)
-		bh := 0.0
-		for _, r := range block.rows {
-			bh += bt.Rows[r-1] * 25.4 / 72
-		}
-		repeated := false
-		for _, existing := range pageRows {
-			for _, r := range block.rows {
-				repeated = repeated || existing == r
-			}
-		}
-		if (height+bh > 263 || repeated) && len(pageRows) > 0 {
-			flush()
-		}
-		for k, v := range block.values {
-			_, r, _ := excelize.CellNameToCoordinates(k)
-			for _, source := range block.rows {
-				if r == source {
-					pageValues[k] = v
-				}
-			}
-		}
-		for _, r := range block.rows {
-			pageRows = append(pageRows, r)
-			heights[r-1] = bt.Rows[r-1]
-		}
-		height += bh
-	}
-	if len(pageRows) > 0 {
-		flush()
-	}
-	return count
+	return blocks
 }

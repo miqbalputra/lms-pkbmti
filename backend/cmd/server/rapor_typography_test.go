@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"regexp"
+	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -19,7 +23,7 @@ func TestReportTypographyAndContinuation(t *testing.T) {
 		}
 		if cell.Address == "N19" {
 			found = true
-			if cell.Style.Font.Family != "Arial" || cell.Style.Font.Size != 11 || cell.Style.Alignment.Horizontal != "left" || reportCellPadding(cell) != 2 {
+			if cell.Style.Font.Family != "Arial" || cell.Style.Font.Size != 11 || cell.Style.Alignment.Horizontal != "justify" || reportCellPadding(cell) != 2 {
 				t.Fatal("description typography is inconsistent")
 			}
 		}
@@ -41,5 +45,54 @@ func TestReportTypographyAndContinuation(t *testing.T) {
 	f := reportPageFragment(styled, rows, values, grown.Rows, true)
 	if len(f.Pictures) != 0 {
 		t.Fatal("workbook signature picture leaked into continuation")
+	}
+}
+
+func TestReportDescriptionAlignmentByLineCount(t *testing.T) {
+	var templates []reportTemplate
+	if err := json.Unmarshal(reportLayout, &templates); err != nil {
+		t.Fatal(err)
+	}
+	base := reportStyledTemplate(templates[0])
+	wordSpacing := regexp.MustCompile(`(?m)^(?:[1-9]\d*\.\d+|0\.\d*[1-9]\d*) Tw$`)
+	textPosition := regexp.MustCompile(`BT (?:0 Tw )?[\d.]+ ([\d.]+) Td`)
+	for _, tc := range []struct {
+		name, text string
+		lines      int
+	}{
+		{"single line", "Mampu membaca dengan lancar.", 1},
+		{"two wrapped lines", "Mampu membaca teks dengan lancar dan menjelaskan isi bacaan secara runtut.", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := reportPDF()
+			p.SetCompression(false)
+			if lines, _ := reportDescriptionLines(p, base, tc.text); len(lines) != tc.lines {
+				t.Fatalf("fixture uses %d lines, want %d", len(lines), tc.lines)
+			}
+			values := map[string]string{"C19": "Bahasa Indonesia", "N19": tc.text}
+			template := reportMergeSingleDescriptions(base, values)
+			page := reportPageFragment(template, []int{19, 20}, values, template.Rows, true)
+			page.Cells = slices.DeleteFunc(page.Cells, func(cell reportTemplateCell) bool { return cell.Address != "N1" })
+			reportRenderTemplate(p, page, ReportDocument{}, 1, 2, 1)
+			var out bytes.Buffer
+			if err := p.Output(&out); err != nil {
+				t.Fatal(err)
+			}
+			if wordSpacing.Match(out.Bytes()) != (tc.lines > 1) {
+				t.Fatal("PDF applied unexpected word spacing")
+			}
+			position := textPosition.FindSubmatch(out.Bytes())
+			if len(position) != 2 {
+				t.Fatal("missing PDF text position")
+			}
+			baseline, err := strconv.ParseFloat(string(position[1]), 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// In PDF coordinates a larger ordinate is closer to the page top.
+			if tc.lines == 1 && baseline >= 760 || tc.lines > 1 && baseline <= 775 {
+				t.Fatalf("unexpected vertical placement at %.2f points", baseline)
+			}
+		})
 	}
 }

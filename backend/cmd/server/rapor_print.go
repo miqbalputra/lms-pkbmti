@@ -471,6 +471,9 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		if wrap {
 			lines = p.SplitText(text, w-2*padding)
 		}
+		if cell.role == "description" && len(lines) == 1 {
+			vertical = "center"
+		}
 		textHeight := float64(len(lines)) * lineHeight
 		ty := y + padding
 		if vertical == "center" {
@@ -542,7 +545,7 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		if wrap {
 			// Pass the original paragraph: inserting hard newlines after each
 			// measured line would prevent MultiCell from justifying it.
-			if cell.role == "description" && style.Alignment.Horizontal == "justify" {
+			if cell.role == "description" && style.Alignment.Horizontal == "justify" && len(lines) > 1 {
 				align = "J"
 			}
 			p.MultiCell(w-2*padding, lineHeight, text, "", align, false)
@@ -602,8 +605,6 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate strin
 			reportRenderTemplate(p, templates[2], identity, 1, 34, 0)
 		}
 		if kind == "rapor" || kind == "lengkap" {
-			// The original template has 3 general subjects on page 1, 5 on page 2,
-			// and 2 empowerment subjects on page 3. Keep those physical page breaks.
 			general, empower := []ReportSubject{}, []ReportSubject{}
 			for i, m := range d.Subjects {
 				if m.Number == 0 {
@@ -615,6 +616,13 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate strin
 					general = append(general, m)
 				}
 			}
+			if d.printDraft {
+				for i, draftPage := range reportDraftPages(p, templates[0], d, general, empower) {
+					reportRenderTemplate(p, draftPage, d, 1, len(draftPage.Rows), i+1)
+				}
+				continue
+			}
+			// Preserve the original pagination for finalized and published reports.
 			original := d
 			d.Subjects = make([]ReportSubject, 10)
 			copy(d.Subjects, general[:min(8, len(general))])

@@ -7,8 +7,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/xuri/excelize/v2"
 )
 
 func TestReportSingleDescriptionCells(t *testing.T) {
@@ -34,11 +37,11 @@ func TestReportSingleDescriptionCells(t *testing.T) {
 			t.Errorf("split cell %s remained or base template changed", merge)
 		}
 	}
-	positions := map[string]string{"N19": "center", "N21": "top", "N22": "top", "N26": "center", "N38": "center"}
+	positions := map[string]string{"N19": "top", "N21": "top", "N22": "top", "N26": "top", "N38": "top"}
 	for _, cell := range merged.Cells {
 		if vertical, ok := positions[cell.Address]; ok {
 			alignment := cell.Style.Alignment
-			if alignment.Vertical != vertical || alignment.Horizontal != "left" {
+			if alignment.Vertical != vertical || alignment.Horizontal != "justify" {
 				t.Errorf("%s has unexpected alignment: %+v", cell.Address, alignment)
 			}
 		}
@@ -139,5 +142,91 @@ func TestReportAdaptiveRows(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestReportDraftPacksSubjectsAcrossFormerPageBreak(t *testing.T) {
+	var templates []reportTemplate
+	if err := json.Unmarshal(reportLayout, &templates); err != nil {
+		t.Fatal(err)
+	}
+	base := templates[0]
+	d := ReportDocument{
+		Student: PesertaDidik{Nama: "Siswa Contoh", NIS: "001"},
+		Class:   Kelas{Jenjang: 1, TahunAjaran: TahunAjaran{NamaTahunAjaran: "2026/2027"}},
+		Scope:   ReportScope{Semester: "Ganjil"}, Config: ReportConfig{Program: "PAKET A", Phase: "A"},
+		printDraft: true,
+	}
+	score := 81.0
+	general := []ReportSubject{}
+	for _, name := range []string{"Bahasa Indonesia", "Matematika", "Seni dan Budaya", "Pendidikan Jasmani", "Ilmu Pengetahuan Alam", "Bahasa Arab", "Bahasa Inggris", "Pendidikan Pancasila", "Muatan Lokal"} {
+		general = append(general, ReportSubject{ReportSubjectConfig: ReportSubjectConfig{Name: name}, Number: len(general) + 1, Score: &score, Strength: "Mampu menjelaskan contoh yang dipelajari.", Growth: "Perlu berlatih menerapkannya."})
+	}
+	general[0].Strength = strings.Repeat("Ananda memahami isi bacaan dan merangkum informasi penting. ", 16) + " AKHIR CAPAIAN"
+	empower := []ReportSubject{{ReportSubjectConfig: ReportSubjectConfig{Name: "Keterampilan", Group: "pemberdayaan"}, Number: 10, Score: &score, Strength: "Mampu membuat anyaman.", Growth: ""}}
+	d.Subjects = append(slices.Clone(general), empower...)
+	d.Details.Extras = []ReportExtra{{Name: "Pramuka", Description: "Aktif mengikuti kegiatan."}}
+
+	pdf := reportPDF()
+	pages := reportDraftPages(pdf, base, d, general, empower)
+	locations := map[string]int{}
+	tailFound := false
+	signatures := 0
+	extrasSeparated := false
+	for i, page := range pages {
+		if !reflect.DeepEqual(page.Columns, base.Columns) || !reflect.DeepEqual(page.ColumnPoints, base.ColumnPoints) {
+			t.Fatal("draft changed the column geometry")
+		}
+		points := 0.0
+		for _, height := range page.Rows {
+			points += height
+		}
+		if len(page.Rows) == 0 || points*25.4/72 > reportBodyHeight {
+			t.Fatalf("page %d exceeds the printable area", i+1)
+		}
+		if page.signatureRow != 0 {
+			signatures++
+		}
+		for _, cell := range page.Cells {
+			if cell.Text != "Ekstrakurikuler" {
+				continue
+			}
+			_, row, _ := excelize.CellNameToCoordinates(cell.Address)
+			extrasSeparated = row > 3 && page.Rows[row-2] == base.Rows[41] &&
+				page.values["C"+strconv.Itoa(row-3)] == "Keterampilan"
+		}
+		for _, value := range page.values {
+			tailFound = tailFound || strings.Contains(value, "AKHIR CAPAIAN")
+			for _, subject := range d.Subjects {
+				if subject.Name == value {
+					if locations[value] != 0 {
+						t.Fatalf("duplicated subject %s", value)
+					}
+					locations[value] = i + 1
+				}
+			}
+		}
+		reportRenderTemplate(pdf, page, d, 1, len(page.Rows), i+1)
+	}
+	if len(locations) != len(d.Subjects) || !tailFound || signatures != 1 {
+		t.Fatalf("lost report content or signatures: %v", locations)
+	}
+	if locations["Seni dan Budaya"] != locations["Pendidikan Jasmani"] {
+		t.Fatalf("former forced break still separates rows 3 and 4: %v", locations)
+	}
+	if !extrasSeparated {
+		t.Fatal("extracurricular table should be separated from the subject table")
+	}
+	var data bytes.Buffer
+	if err := pdf.Output(&data); err != nil {
+		t.Fatal(err)
+	}
+	if dir := os.Getenv("RAPOR_QA_OUTPUT"); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "draft-subject-flow.pdf"), data.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

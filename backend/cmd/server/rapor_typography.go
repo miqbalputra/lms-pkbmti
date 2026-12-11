@@ -70,9 +70,6 @@ func reportStyledTemplate(t reportTemplate) reportTemplate {
 		if cell.role == "description" {
 			alignment.Vertical = "top"
 			alignment.Horizontal = "justify"
-			if subjectRow {
-				alignment.Horizontal = "left"
-			}
 		} else {
 			alignment.Vertical = "center"
 		}
