@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pkbmti-lms-v6';
+const CACHE_NAME = 'pkbmti-lms-v7';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -17,7 +17,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys().then((ks) =>
-      Promise.all(ks.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(ks.filter((k) => k.startsWith('pkbmti-lms-') && k !== CACHE_NAME).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -36,16 +36,23 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // index.html must always be network-first to pick up new asset hashes
-  if (url.pathname === '/' || url.pathname === '/index.html') {
+  // Every app route needs fresh HTML to pick up new asset hashes after a release.
+  const isShell = url.pathname === '/' || url.pathname === '/index.html';
+  if (request.mode === 'navigate' || isShell) {
+    const network = fetch(request, { cache: 'no-cache' });
+    if (isShell) {
+      e.waitUntil(network.then(async (response) => {
+        if (!response.ok) return;
+        const shell = response.clone();
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put('/', shell);
+      }).catch(() => {}));
+    }
     e.respondWith(
-      fetch(request)
-        .then((r) => {
-          const clone = r.clone();
-          caches.open(CACHE_NAME).then((c) => c.put(request, clone));
-          return r;
-        })
-        .catch(() => caches.match(request))
+      network.catch(async () => {
+        const cache = await caches.open(CACHE_NAME);
+        return (await cache.match('/')) || Response.error();
+      })
     );
     return;
   }

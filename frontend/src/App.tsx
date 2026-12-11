@@ -35,12 +35,13 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
   }
   render() {
     if (this.state.error) {
+      const failedToLoadPage = /dynamically imported module|importing a module script failed|unable to preload css/i.test(this.state.error)
       return (
         <div className="p-6">
           <div className="rounded-md bg-destructive/10 border border-destructive/30 p-4">
-            <p className="text-sm font-medium text-destructive">Terjadi kesalahan saat menampilkan halaman.</p>
+            <p className="text-sm font-medium text-destructive">{failedToLoadPage ? 'Berkas halaman gagal dimuat. Muat ulang untuk mengambil versi terbaru.' : 'Terjadi kesalahan saat menampilkan halaman.'}</p>
             {!import.meta.env.PROD && <p className="text-xs text-muted-foreground mt-1">{this.state.error}</p>}
-            <button className="text-xs underline mt-2" onClick={() => this.setState({ error: null })}>Coba lagi</button>
+            <button className="text-xs underline mt-2" onClick={() => failedToLoadPage ? window.location.reload() : this.setState({ error: null })}>{failedToLoadPage ? 'Muat ulang halaman' : 'Coba lagi'}</button>
           </div>
         </div>
       )
