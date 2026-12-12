@@ -1028,6 +1028,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               <Button variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true))}><Printer aria-hidden="true" className="size-4" /> Cetak lengkap satu rombel</Button>
               {canManage && !readOnly && !isArchived && <Button variant="outline" disabled={busy || hasChanges || !canPrintClass || !classHasDrafts} onClick={() => void run(finalizeClass)}>Finalkan rapor satu rombel</Button>}
             </div>
+            {isAdmin && !readOnly && <div className="space-y-2 border-t border-primary/20 pt-3">
+              <h4 className="text-sm font-semibold">Dokumen terpisah</h4>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('identitas', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF identitas semua peserta didik</Button>
+                <Button variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('cover', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF cover semua peserta didik</Button>
+              </div>
+            </div>}
           </Card>}
           <Card id="report-student" tabIndex={-1} className="space-y-3 p-4"><Label>Peserta didik <span className="text-xs text-primary">Pilih untuk memeriksa rapor</span></Label><Select aria-label="Peserta didik rapor" value={studentId} disabled={busy || students.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setStudentId(value)) }}><option value="">Pilih siswa</option>{students.map(s => <option key={s.id} value={s.id}>{s.nama} · {statusNames[records.find(r => r.studentId === s.id)?.status || 'draft']}</option>)}</Select>
             {!students.length && <p className="text-sm text-muted-foreground">Belum ada peserta didik di rombel ini.</p>}

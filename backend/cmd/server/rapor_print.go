@@ -700,12 +700,17 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		}
 		return reportSendPDF(c, []ReportDocument{d}, kind, identityDate)
 	}
-	docs, readiness, err := s.reportPrintDocuments(k, p, c.Query("studentId"))
+	studentID := c.Query("studentId")
+	docs, readiness, err := s.reportPrintDocuments(k, p, studentID)
 	if err != nil {
 		return err
 	}
 	if len(docs) == 0 {
 		return fiber.NewError(404, "Tidak ada siswa untuk dicetak")
+	}
+	// Admins can print the class's standalone pages before grades are complete.
+	if studentID == "" && (kind == "cover" || kind == "identitas") && c.Locals("role") == "admin" {
+		return reportSendPDF(c, docs, kind, identityDate)
 	}
 	for _, student := range readiness {
 		if len(student.Issues) > 0 {

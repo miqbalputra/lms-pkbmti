@@ -278,7 +278,19 @@ func TestReportLifecycle(t *testing.T) {
 		t.Fatalf("wrong checklist for mixed readiness: %+v", checks)
 	}
 	call("GET", printURL, nil, 409)
+	call("GET", printURL+"&kind=lengkap", nil, 409)
 	call("GET", printURL+"&studentId="+students[1].ID, nil, 409)
+	moved := PesertaDidik{Nama: "Siswa pindah", NIS: "R-003", KelasID: k.ID, Status: "pindah"}
+	if err := s.db.Create(&moved).Error; err != nil {
+		t.Fatal(err)
+	}
+	pageMarker := regexp.MustCompile(`/Type /Page\b`)
+	for _, kind := range []string{"identitas", "cover"} {
+		pdf := call("GET", printURL+"&kind="+kind, nil, 200)
+		if !bytes.HasPrefix(pdf, []byte("%PDF-")) || len(pageMarker.FindAll(pdf, -1)) != len(students) {
+			t.Fatalf("expected one %s page per student in the report roster", kind)
+		}
+	}
 	status := func(next string, expected int) {
 		data := call("POST", docURL+"/status"+qs, fiber.Map{"revision": p.Revision, "status": next}, expected)
 		if expected == 200 {
