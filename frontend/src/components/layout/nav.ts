@@ -132,6 +132,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { id: 'dokumen-tutor', label: 'Dokumen Tutor', icon: FileText, roles: ['admin', 'guru'] },
       { id: 'surat-siswa', label: 'Upload Surat Siswa', icon: FileUp, roles: ['admin'] },
       { id: 'akun', label: 'Manajemen Akun', icon: UserCog, roles: ['admin', 'kepala_sekolah'] },
+      { id: 'live-users', label: 'Live User', icon: Users, roles: ['admin'] },
       { id: 'pengaturan-jadwal', label: 'Pengaturan Jadwal', icon: Settings, roles: ['admin', 'kepala_sekolah'] },
       { id: 'audit-log', label: 'Audit Log', icon: ShieldCheck, roles: ['admin', 'kepala_sekolah'] },
       { id: 'backup', label: 'Backup & Restore', icon: Database, roles: ['admin'] },

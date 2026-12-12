@@ -36,6 +36,7 @@ import { matchesMenu } from './menu-guide'
 import { useSidebar } from '../../context/useSidebar'
 import { toast } from 'sonner'
 import { apiBase, request } from '../../lib/api'
+import { readLiveUserMode } from '../../lib/liveUserMode'
 import { formatWibDate } from '../../lib/wib'
 import { useNavigate } from 'react-router-dom'
 import { useGuardedNavigation } from '../../context/useUnsavedChanges'
@@ -141,6 +142,7 @@ export function AppHeader({ token, user, onLogout, onOpenTutorAccount }: AppHead
         evtSource.addEventListener('unread', (e) => {
           setUnreadCount(Number(e.data) || 0)
         })
+        evtSource.addEventListener('live-users', (e) => readLiveUserMode(e.data))
         evtSource.onerror = () => {
           evtSource?.close()
           evtSource = null

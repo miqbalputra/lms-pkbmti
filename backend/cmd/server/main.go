@@ -1188,6 +1188,7 @@ type Server struct {
 	metrics         backupMetrics
 	r2              r2Coordinator
 	notifier        operationNotifier
+	liveUsers       liveUserStore
 	streamTicketsMu sync.Mutex
 	streamTickets   map[string]notificationStreamTicket
 }
@@ -1333,7 +1334,7 @@ func main() {
 	app.Use(cors.New(cors.Config{
 		AllowOrigins:     env("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"),
 		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, X-Request-ID, X-Simulasi-Share-Token",
-		ExposeHeaders:    "X-Request-ID",
+		ExposeHeaders:    "X-Request-ID, " + liveUserModeHeader,
 		AllowCredentials: true,
 	}))
 	app.Use(enforceRequestBodyLimit)
@@ -1859,6 +1860,9 @@ func (s *Server) migrateSchema() error {
 	if e := s.ensureTemporaryNISNIndex(); e != nil {
 		return e
 	}
+	if e := s.initLiveUserSetting(); e != nil {
+		return e
+	}
 	if e := s.db.AutoMigrate(reportModels()...); e != nil {
 		return e
 	}
@@ -2171,6 +2175,7 @@ func (s *Server) issue(c *fiber.Ctx, u User) error {
 	// still preventing it from being sent on ordinary cross-site subrequests.
 	c.Cookie(&fiber.Cookie{Name: "refresh_token", Value: raw, HTTPOnly: true, Secure: s.cfg.Env == "production", SameSite: "Lax", Domain: s.cfg.CookieDomain, Expires: time.Now().Add(s.cfg.RefreshTTL), Path: "/api/auth"})
 	s.audit(&u.ID, "login", "auth", "")
+	c.Set(liveUserModeHeader, s.liveUsers.currentMode().header)
 	return c.JSON(fiber.Map{"accessToken": access, "user": u})
 }
 func (s *Server) refresh(c *fiber.Ctx) error {
@@ -2257,6 +2262,7 @@ func (s *Server) auth(c *fiber.Ctx) error {
 	}
 	c.Locals("userID", uid)
 	c.Locals("role", u.Role)
+	c.Set(liveUserModeHeader, s.liveUsers.currentMode().header)
 	return c.Next()
 }
 func (s *Server) me(c *fiber.Ctx) error {

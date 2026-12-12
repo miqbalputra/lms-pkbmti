@@ -93,6 +93,7 @@ export const PAGE_IDS = [
   'dokumen-tutor',
   'surat-siswa',
   'akun',
+  'live-users',
   'pengaturan-jadwal',
   'audit-log',
   'backup',

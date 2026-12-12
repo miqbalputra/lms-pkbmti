@@ -38,6 +38,10 @@ import (
 
 func (s *Server) routes(api fiber.Router) {
 	s.reportRoutes(api)
+	api.Post("/auth/presence", s.updateLivePresence)
+	api.Delete("/auth/presence/:tabId", s.leaveLivePresence)
+	api.Get("/live-users", s.admin, s.listLiveUsers)
+	api.Put("/live-users/settings", s.admin, s.updateLiveUserSetting)
 	// IMPORTANT: Fiber v2.52's api.Group("", middleware) applies the middleware to
 	// ALL routes registered AFTER it on the same router (empty-prefix group quirk).
 	// To keep guru-accessible endpoints reachable, every bare-api route (auth only,

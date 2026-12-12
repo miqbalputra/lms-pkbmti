@@ -2963,6 +2963,8 @@ func (s *Server) streamNotifikasi(c *fiber.Ctx) error {
 	c.Context().SetBodyStreamWriter(func(w *bufio.Writer) {
 		lastCheck := time.Now()
 		fmt.Fprint(w, "event: connected\ndata: ok\n\n")
+		mode := s.liveUsers.currentMode().header
+		fmt.Fprintf(w, "event: live-users\ndata: %s\n\n", mode)
 		if err := w.Flush(); err != nil {
 			return
 		}
@@ -2970,6 +2972,10 @@ func (s *Server) streamNotifikasi(c *fiber.Ctx) error {
 		defer ticker.Stop()
 		for range ticker.C {
 			checkedAt := time.Now()
+			if current := s.liveUsers.currentMode().header; current != mode {
+				mode = current
+				fmt.Fprintf(w, "event: live-users\ndata: %s\n\n", mode)
+			}
 			var newNotifs []Notifikasi
 			queryErr := s.db.Where("user_id = ? AND created_at > ? AND created_at <= ?", uid, lastCheck, checkedAt).
 				Order("created_at desc").Find(&newNotifs)

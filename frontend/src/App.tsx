@@ -26,6 +26,7 @@ import { GuruTaskReminder } from './components/GuruTaskReminder'
 import { refreshSession, request, setOnTokenRefreshed, setOnUnauthorized } from './lib/api'
 import { PAGE_IDS, pathFor, pathsFor } from './lib/router'
 import { formatWibDate } from './lib/wib'
+import { useLivePresence } from './lib/useLivePresence'
 import { useAccessibility, type FontScale } from './context/AccessibilityContext'
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: string | null }> {
@@ -55,6 +56,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: string |
 const Accounts = lazy(() => import('./Accounts').then((m) => ({ default: m.Accounts })))
 const AttendanceWorkspace = lazy(() => import('./Attendance').then((m) => ({ default: m.AttendanceWorkspace })))
 const AuditLogs = lazy(() => import('./AuditLogs').then((m) => ({ default: m.AuditLogs })))
+const LiveUsersView = lazy(() => import('./pages/LiveUsersView').then((m) => ({ default: m.LiveUsersView })))
 const ClassSubjects = lazy(() => import('./ClassSubjects').then((m) => ({ default: m.ClassSubjects })))
 const MasterData = lazy(() => import('./MasterData').then((m) => ({ default: m.MasterData })))
 const Nilai = lazy(() => import('./Nilai').then((m) => ({ default: m.Nilai })))
@@ -144,6 +146,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [ready, setReady] = useState(false)
   const [tutorAccountOpen, setTutorAccountOpen] = useState(false)
+  const leaveLivePresence = useLivePresence(token, user?.id)
 
   useEffect(() => {
     void refreshSession()
@@ -156,11 +159,12 @@ export default function App() {
   }, [])
 
   const handleLogout = useCallback(() => {
+    leaveLivePresence()
     void request('/auth/logout', token, 'POST').catch(() => undefined)
     setToken('')
     setUser(null)
     setTutorAccountOpen(false)
-  }, [token])
+  }, [token, leaveLivePresence])
 
   useEffect(() => {
     setOnTokenRefreshed((session) => {
@@ -391,6 +395,7 @@ function Workspace({
   if (page === 'akun') return readOnly ? <Restricted /> : <Accounts token={token} />
   if (page === 'pengaturan-jadwal') return readOnly ? <Restricted /> : <ScheduleSettings token={token} />
   if (page === 'audit-log') return readOnly ? <Restricted /> : <AuditLogs token={token} />
+  if (page === 'live-users') return user.role === 'admin' ? <LiveUsersView token={token} currentUserId={user.id} /> : <Restricted />
   if (page === 'kelas-mapel') return readOnly ? <Restricted /> : <ClassSubjects token={token} />
   if (page === 'kelas') return <ClassesView token={token} readOnly={readOnly} />
   if (page === 'peserta-didik') return <StudentsView token={token} readOnly={readOnly} user={user} />

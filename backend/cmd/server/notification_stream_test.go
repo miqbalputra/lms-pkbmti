@@ -39,7 +39,7 @@ func TestNotificationStreamConnectsOverHTTP(t *testing.T) {
 		t.Fatalf("unexpected SSE response: %d %s", res.StatusCode, res.Header.Get("Content-Type"))
 	}
 	reader := bufio.NewReader(res.Body)
-	for _, want := range []string{"event: connected\n", "data: ok\n", "\n", "event: unread\n", "data: 0\n", "\n"} {
+	for _, want := range []string{"event: connected\n", "data: ok\n", "\n", "event: live-users\n", "data: 0:false\n", "\n", "event: unread\n", "data: 0\n", "\n"} {
 		line, err := reader.ReadString('\n')
 		if err != nil || line != want {
 			t.Fatalf("stream line = %q, err = %v; want %q", line, err, want)

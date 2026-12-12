@@ -34,6 +34,8 @@ func setupE2EServer(t *testing.T) (*Server, *fiber.App) {
 	app.Post("/api/auth/refresh", s.refresh)
 	app.Post("/api/auth/logout", s.auth, s.logout)
 	app.Get("/api/auth/me", s.auth, s.me)
+	app.Get("/api/notifikasi/stream-ticket", s.auth, s.issueNotificationStreamTicket)
+	app.Get("/api/notifikasi/stream", s.streamNotifikasi)
 
 	protected := app.Group("/api", s.auth)
 	protected.Get("/dashboard", s.dashboard)

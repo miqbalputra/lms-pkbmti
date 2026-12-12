@@ -6,6 +6,8 @@
 // `signal` opsional memungkinkan pembatalan fetch (mis. saat unmount
 // atau ganti halaman) agar tidak ada race / leak di state yang sudah lepas.
 
+import { readLiveUserMode } from './liveUserMode'
+
 const apiBase = import.meta.env.VITE_API_BASE_URL || '/api'
 
 let onUnauthorized: (() => void) | null = null
@@ -32,6 +34,7 @@ export function refreshSession(): Promise<AuthSession> {
       credentials: 'include',
     })
       .then(async (response) => {
+        readLiveUserMode(response.headers.get('X-Live-Users-Mode'))
         const result = await response.json().catch(() => ({}))
         if (!response.ok) {
           throw new Error(
@@ -70,7 +73,7 @@ async function fetchWithToken(
   extraHeaders?: Record<string, string>,
 ) {
   const multipart = body instanceof FormData
-  return fetch(apiBase + path, {
+  const response = await fetch(apiBase + path, {
     method,
     credentials: 'include',
     headers: {
@@ -81,6 +84,8 @@ async function fetchWithToken(
     body: multipart ? body : body ? JSON.stringify(body) : undefined,
     signal,
   })
+  readLiveUserMode(response.headers.get('X-Live-Users-Mode'))
+  return response
 }
 
 export async function request(
