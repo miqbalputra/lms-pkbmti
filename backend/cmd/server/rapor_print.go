@@ -224,7 +224,7 @@ func reportValues(d ReportDocument, name string) map[string]string {
 				switch key {
 				case "birthDate":
 					value = reportDate(value)
-				case "father", "mother":
+				case "father", "mother", "guardian":
 					value = reportPrintName(value)
 				case "admissionClass":
 					if grade, err := strconv.Atoi(value); err == nil && grade >= 1 && grade <= 12 {

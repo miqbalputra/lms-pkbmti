@@ -17,7 +17,7 @@ func TestReportPrintNames(t *testing.T) {
 		Scope:   ReportScope{Semester: "Genap"},
 		Details: ReportDetails{
 			Promotion: "tinggal",
-			Identity:  map[string]string{"father": "AHMAD FAUZAN", "mother": "siti maryam"},
+			Identity:  map[string]string{"father": "AHMAD FAUZAN", "mother": "siti maryam", "guardian": "NUR AISYAH"},
 		},
 	}
 	const formatted = "M. Ma'ruf Nur-Fauzan McDonald"
@@ -28,7 +28,10 @@ func TestReportPrintNames(t *testing.T) {
 	if identity["D4"] != formatted || identity["D18"] != "Ahmad Fauzan" || identity["D19"] != "Siti Maryam" {
 		t.Errorf("unexpected identity names: student %q, father %q, mother %q", identity["D4"], identity["D18"], identity["D19"])
 	}
-	if d.Details.Identity["father"] != "AHMAD FAUZAN" || d.Details.Identity["mother"] != "siti maryam" {
+	if identity["D23"] != "Nur Aisyah" {
+		t.Errorf("guardian name = %q, want %q", identity["D23"], "Nur Aisyah")
+	}
+	if d.Details.Identity["father"] != "AHMAD FAUZAN" || d.Details.Identity["mother"] != "siti maryam" || d.Details.Identity["guardian"] != "NUR AISYAH" {
 		t.Error("printing modified the original identity data")
 	}
 	values := reportValues(d, "CETAK RAPOR")
