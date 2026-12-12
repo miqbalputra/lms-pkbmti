@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -504,6 +505,18 @@ func (s *Server) reportSaveConfig(c *fiber.Ctx) error {
 		}
 		if e := reportUnlocked(tx, p.ID, ""); e != nil {
 			return e
+		}
+		if c.Locals("role") != "admin" {
+			current, err := s.reportConfig(tx, k, p)
+			if err != nil {
+				return err
+			}
+			sameOrder := slices.EqualFunc(current.Subjects, in.Config.Subjects, func(a, b ReportSubjectConfig) bool {
+				return a.MapelID == b.MapelID && a.Group == b.Group
+			})
+			if !sameOrder {
+				return fiber.NewError(403, "Hanya admin yang dapat mengubah urutan dan kelompok mata pelajaran pada rapor")
+			}
 		}
 		// The dedicated endpoints own the attendance source and grade scales.
 		var previous ReportConfig

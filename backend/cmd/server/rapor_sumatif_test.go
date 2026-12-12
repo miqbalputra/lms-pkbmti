@@ -198,6 +198,83 @@ func reportFixture(t *testing.T) (*Server, *fiber.App, string, Kelas, []PesertaD
 	s.db.Create(&KelasMapel{KelasID: k.ID, MapelID: mp.ID})
 	return s, app, token, k, students, mp
 }
+func TestReportSubjectOrderAdminOnly(t *testing.T) {
+	s, app, admin, k, _, _ := reportFixture(t)
+	second := MataPelajaran{NamaMapel: "Matematika", KodeMapel: "MTK-URUT", IsActive: true}
+	wali := User{Username: "wali-urutan-rapor", Role: "guru", TutorID: k.WaliKelasID, IsActive: true}
+	if err := s.db.Create(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Create(&KelasMapel{KelasID: k.ID, MapelID: second.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Create(&wali).Error; err != nil {
+		t.Fatal(err)
+	}
+	waliToken, err := s.token(wali, s.cfg.AccessSecret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	qs := "?kelasId=" + k.ID + "&semester=Ganjil"
+	call := func(method, path, token string, body any, want int) []byte {
+		t.Helper()
+		res, err := makeRequest(app, method, "/api/rapor-sumatif/"+path+qs, token, body, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != want {
+			t.Fatalf("%s %s = %d want %d: %s (%v)", method, path, res.StatusCode, want, data, err)
+		}
+		return data
+	}
+	read := func(token string) (ReportPeriod, ReportConfig) {
+		t.Helper()
+		var state struct {
+			Period ReportPeriod
+			Config ReportConfig
+		}
+		if err := json.Unmarshal(call("GET", "period", token, nil, 200), &state); err != nil {
+			t.Fatal(err)
+		}
+		return state.Period, state.Config
+	}
+	write := func(token string, revision int, cfg ReportConfig, want int) {
+		t.Helper()
+		call("PUT", "config", token, fiber.Map{"revision": revision, "config": cfg}, want)
+	}
+	period, config := read(waliToken)
+	if len(config.Subjects) != 2 {
+		t.Fatalf("expected two subjects: %+v", config.Subjects)
+	}
+	changed := config
+	changed.Subjects = []ReportSubjectConfig{config.Subjects[1], config.Subjects[0]}
+	write(waliToken, period.Revision, changed, 403)
+	changed.Subjects = []ReportSubjectConfig{config.Subjects[0], config.Subjects[1]}
+	changed.Subjects[0].Group = "pemberdayaan"
+	write(waliToken, period.Revision, changed, 403)
+	changed.Subjects = config.Subjects[:1]
+	write(waliToken, period.Revision, changed, 403)
+	if current, _ := read(admin); current.Revision != period.Revision {
+		t.Fatal("rejected settings changed the period")
+	}
+
+	config.City = "Kota yang diisi wali kelas"
+	write(waliToken, period.Revision, config, 200)
+	period, config = read(admin)
+	if config.City != "Kota yang diisi wali kelas" {
+		t.Fatal("wali kelas could not save the remaining settings")
+	}
+	wantFirst := config.Subjects[1].MapelID
+	config.Subjects = []ReportSubjectConfig{config.Subjects[1], config.Subjects[0]}
+	write(admin, period.Revision, config, 200)
+	_, config = read(waliToken)
+	if config.Subjects[0].MapelID != wantFirst {
+		t.Fatalf("admin order was not used: %+v", config.Subjects)
+	}
+}
+
 func TestReportLifecycle(t *testing.T) {
 	s, app, token, k, students, mp := reportFixture(t)
 	qs := "?kelasId=" + k.ID + "&semester=Ganjil&tahunAjaranId=" + k.TahunAjaranID
