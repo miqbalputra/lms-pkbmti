@@ -83,7 +83,7 @@ function LegacyRaporView({
       setSiswaId('')
       return
     }
-    void request('/peserta-didik?kelasId=' + kelasId, token).then((r: Row[]) => setSiswa(r || [])).catch(() => setSiswa([]))
+    void request('/peserta-didik?kelasId=' + kelasId, token).then((r: Row[]) => setSiswa((r || []).filter((student) => String(student.status || '').trim().toLowerCase() !== 'pindah'))).catch(() => setSiswa([]))
     setSiswaId('')
     setRapor(null)
   }, [kelasId, token]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -164,6 +164,7 @@ function LegacyRaporView({
         title="Rapor"
         description="Agregasi nilai akhir, kepribadian, dan catatan wali per peserta didik. Cetak PDF."
       />
+      <p className="rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">Peserta didik berstatus pindah disembunyikan dari daftar rapor. Nilai, presensi, dan riwayatnya tetap tersimpan.</p>
 
       <Card className="rounded-2xl border border-border bg-card p-4 shadow-2xs">
         <div className="grid gap-3 sm:grid-cols-4">

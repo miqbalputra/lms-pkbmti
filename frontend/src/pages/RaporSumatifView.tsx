@@ -728,6 +728,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
         </Button>}
       </div>
     </div>
+    {!nilaiOnly && <p className="rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">Peserta didik berstatus pindah disembunyikan dari daftar rapor. Nilai, presensi, dan riwayatnya tetap tersimpan.</p>}
     {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? cpPokjarGrade || selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} initialPokjar={activeReportYear ? cpPokjarId : undefined} initialRombel={activeReportYear ? cpRombelId : undefined} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
     {!aiSettingsOpen && <>
     {!gradeScalesOpen && <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />}

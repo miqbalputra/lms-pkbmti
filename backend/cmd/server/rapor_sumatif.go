@@ -276,7 +276,7 @@ func (s *Server) reportScope(c *fiber.Ctx, write bool) (Kelas, ReportPeriod, err
 }
 func (s *Server) reportRoster(db *gorm.DB, k Kelas) ([]PesertaDidik, error) {
 	rows := []PesertaDidik{}
-	err := db.Where("kelas_id = ? OR id IN (?)", k.ID, db.Model(&RiwayatKelasPesertaDidik{}).Select("peserta_didik_id").Where("kelas_id = ? AND tahun_ajaran_id = ?", k.ID, k.TahunAjaranID)).Order("urutan, nama, id").Find(&rows).Error
+	err := db.Where("(kelas_id = ? OR id IN (?)) AND status <> ?", k.ID, db.Model(&RiwayatKelasPesertaDidik{}).Select("peserta_didik_id").Where("kelas_id = ? AND tahun_ajaran_id = ?", k.ID, k.TahunAjaranID), "pindah").Order("urutan, nama, id").Find(&rows).Error
 	return rows, err
 }
 func (s *Server) reportConfig(db *gorm.DB, k Kelas, p ReportPeriod) (ReportConfig, error) {
