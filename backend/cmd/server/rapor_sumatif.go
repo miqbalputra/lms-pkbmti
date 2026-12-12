@@ -147,7 +147,6 @@ type ReportDocument struct {
 	Attendance       ReportAttendance `json:"attendance"`
 	AttendanceSource string           `json:"attendanceSource,omitempty"`
 	Issues           []string         `json:"issues"`
-	printDraft       bool
 }
 
 func reportModels() []interface{} {
@@ -176,7 +175,9 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/document/:studentId", s.reportDocumentHandler)
 	api.Put("/rapor-sumatif/document/:studentId", s.reportSaveDetails)
 	api.Post("/rapor-sumatif/document/:studentId/status", s.reportSetStatus)
+	api.Post("/rapor-sumatif/finalize-class", s.reportFinalizeClass)
 	api.Get("/rapor-sumatif/print", s.reportPrint)
+	api.Get("/rapor-sumatif/print-readiness", s.reportPrintReadiness)
 	api.Get("/rapor-sumatif/identity-settings", s.reportIdentitySettings)
 	api.Put("/rapor-sumatif/identity-settings", s.reportIdentitySettings)
 	api.Get("/rapor-sumatif/leger", s.reportLedger)
@@ -820,23 +821,24 @@ func (s *Server) reportAttendance(db *gorm.DB, k Kelas, p ReportPeriod, studentI
 	return result, nil
 }
 func (s *Server) buildReport(db *gorm.DB, k Kelas, p ReportPeriod, studentID string) (ReportDocument, ReportRecord, error) {
-	var d ReportDocument
-	var rec ReportRecord
 	roster, err := s.reportRoster(db, k)
 	if err != nil {
-		return d, rec, err
+		return ReportDocument{}, ReportRecord{}, err
 	}
-	found := false
 	for _, pd := range roster {
 		if pd.ID == studentID {
-			d.Student = pd
-			found = true
-			break
+			return s.buildReportForStudent(db, k, p, pd)
 		}
 	}
-	if !found {
-		return d, rec, fiber.NewError(404, "Siswa tidak terdaftar pada kelas dan periode ini")
-	}
+	return ReportDocument{}, ReportRecord{}, fiber.NewError(404, "Siswa tidak terdaftar pada kelas dan periode ini")
+}
+
+// The caller has already resolved the student from the report roster.
+func (s *Server) buildReportForStudent(db *gorm.DB, k Kelas, p ReportPeriod, student PesertaDidik) (ReportDocument, ReportRecord, error) {
+	d := ReportDocument{Student: student}
+	studentID := student.ID
+	var rec ReportRecord
+	var err error
 	rec.PeriodID = p.ID
 	rec.StudentID = studentID
 	rec.Status = "draft"
@@ -1091,8 +1093,8 @@ func (s *Server) reportSetStatus(c *fiber.Ctx) error {
 				return fiber.ErrConflict
 			}
 		case "final":
-			if rec.Status != "ready" {
-				return fiber.NewError(409, "Tandai siap diperiksa terlebih dahulu")
+			if rec.Status != "draft" && rec.Status != "ready" {
+				return fiber.NewError(409, "Rapor sudah final atau terbit")
 			}
 			if len(d.Issues) > 0 {
 				return fiber.NewError(409, strings.Join(d.Issues, "; "))

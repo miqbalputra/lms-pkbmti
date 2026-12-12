@@ -45,6 +45,7 @@ type PromotionRules = { completion: boolean; nextClass: string; validGrade: bool
 type Details = { note: string; promotion: string; nextClass: string; extras: { name: string; description: string }[] }
 type DocumentSubject = Subject & { score: number | null; strength: string; growth: string; stale: boolean; complete: boolean; cpCount?: number; filledCpCount?: number }
 type ReportDocument = { student: Student; subjects: DocumentSubject[]; attendance: { sakit: number; izin: number; alpa: number }; attendanceSource?: string; details: Details; issues: string[] }
+type ReportPrintCheck = { studentId: string; name: string; issues: string[] | null }
 type RecordRow = { studentId: string; status: string; version: number }
 type ImportStudent = { row: number; name: string; nis: string; nisn: string; studentId: string }
 type ImportSubject = { sheet: string; name: string; mapelId: string; labels: string[]; issues: string[] }
@@ -54,9 +55,39 @@ const textClass = 'min-h-24 w-full rounded-lg border border-input bg-background 
 const requiredClass = 'border-l-4 border-l-primary bg-primary/5 focus-visible:ring-primary/30'
 const statusLabels: Record<string, string> = { draft: 'Draf · masih dapat dilengkapi', ready: 'Siap diperiksa wali kelas', final: 'Final · versi terkunci', published: 'Terbit · tersedia untuk orang tua' }
 const statusNames: Record<string, string> = { draft: 'Draf', ready: 'Siap diperiksa', final: 'Final', published: 'Terbit' }
-const nextReportStatus: Record<string, string | undefined> = { draft: 'ready', ready: 'final', final: 'published' }
+const nextReportStatus: Record<string, string | undefined> = { draft: 'final', ready: 'final', final: 'published' }
 const reportStatusActionLabels: Record<string, string> = { ready: 'Siap diperiksa', final: 'Finalkan rapor', published: 'Terbitkan untuk orang tua' }
-const reportPrintKinds = [['rapor', 'rapor', 'draf'], ['cover', 'cover', 'sampul draf'], ['identitas', 'identitas', 'identitas draf'], ['lengkap', 'lengkap', 'draf lengkap']]
+const reportPrintKinds = [['rapor', 'rapor'], ['cover', 'cover'], ['identitas', 'identitas'], ['lengkap', 'lengkap']]
+const reportCheckGroups = [
+  { label: 'Mata pelajaran dan nilai CP', matches: /^(Belum ada mapel kelas|Admin perlu mengunci ulang CP)|: nilai CP belum lengkap$/ },
+  { label: 'Deskripsi capaian', matches: /: (tinjau kembali deskripsi|deskripsi capaian kosong)$/ },
+  { label: 'Presensi', matches: /^(Lengkapi rekap presensi|Konflik presensi)/ },
+  { label: 'Tanggal dan penandatangan', matches: /^Lengkapi tanggal dan nama penandatangan/ },
+  { label: 'Keputusan kenaikan atau kelulusan', matches: /^Lengkapi keputusan/ },
+  { label: 'Catatan wali kelas (opsional)', matches: /^Catatan wali/ },
+  { label: 'Ekstrakurikuler (jika diikuti)', matches: /^Lengkapi nama dan keterangan ekstrakurikuler/ },
+]
+
+function ReportPrintChecklist({ issues, semester, busy, onIssue }: { issues: string[]; semester: string; busy: boolean; onIssue: (issue: string) => void }) {
+  const groups = reportCheckGroups
+    .map(({ label, matches }) => ({ label, issues: issues.filter(issue => matches.test(issue)) }))
+    .filter(group => group.label !== 'Keputusan kenaikan atau kelulusan' || semester === 'Genap' || group.issues.length > 0)
+  const otherIssues = issues.filter(issue => !reportCheckGroups.some(group => group.matches.test(issue)))
+  if (otherIssues.length > 0) groups.push({ label: 'Isian lain', issues: otherIssues })
+  return <section id="report-print-checklist" tabIndex={-1} aria-label="Ceklis kelengkapan rapor" className="space-y-2 rounded-lg border p-3 text-sm">
+    <h4 className="font-semibold">Ceklis kelengkapan rapor</h4>
+    <ul className="grid gap-2 sm:grid-cols-2">
+      {groups.map(group => <li key={group.label}>
+        <span className={group.issues.length ? 'font-medium text-amber-800' : 'text-green-800'}>
+          <span aria-hidden="true">{group.issues.length ? '! ' : '✓ '}</span>{group.label} · {group.issues.length ? 'Perlu diperbaiki' : 'OK'}
+        </span>
+        {group.issues.length > 0 && <ul className="mt-1 space-y-1">
+          {group.issues.map(issue => <li key={issue}><button type="button" className="min-h-8 text-left text-primary underline underline-offset-4 disabled:opacity-60" disabled={busy} onClick={() => onIssue(issue)}>{issue} →</button></li>)}
+        </ul>}
+      </li>)}
+    </ul>
+  </section>
+}
 const emptyDetails: Details = { note: '', promotion: '', nextClass: '', extras: [] }
 const emptyGrid: Omit<ReportScoreGrid, 'gradeScale'> = { period: { id: '', revision: 0 }, cps: [], cpSource: 'pending', scores: [], narratives: [], students: [] }
 
@@ -116,6 +147,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const [excel, setExcel] = useState<ReportExcelState>()
   const [docLoading, setDocLoading] = useState(false)
   const [docError, setDocError] = useState('')
+  const [printReadiness, setPrintReadiness] = useState<{ key: string; students?: ReportPrintCheck[]; error?: string }>()
+  const [printCheckRetry, setPrintCheckRetry] = useState(0)
   const [gridLoading, setGridLoading] = useState(false)
   const [gridError, setGridError] = useState('')
   const [focusTarget, setFocusTarget] = useState('')
@@ -153,6 +186,11 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const documentRequest = useRef(0)
   const documentController = useRef<AbortController | null>(null)
   const qs = new URLSearchParams({ kelasId, semester, tahunAjaranId: year }).toString()
+  const printCheckKey = `${qs}&revision=${period.revision}&retry=${printCheckRetry}`
+  const checkClassPrint = tab === 'rapor' && !!config && (canManage || readOnly) && students.length > 0
+  const classPrintCheck = printReadiness?.key === printCheckKey ? printReadiness : undefined
+  const classPrintIssues = classPrintCheck?.students?.filter(student => student.issues?.length)
+  const canPrintClass = !!classPrintCheck?.students?.length && classPrintIssues?.length === 0
   const scopeRef = useRef(qs)
   scopeRef.current = qs
   const { cps, cpSource, cpTeacher, cpPokjarId, cpPokjarGrade, cpRombelId, cpProtected } = grid || emptyGrid
@@ -352,6 +390,20 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     return cancelDocumentRequest
   }, [studentId, qs, canManage, readOnly, tab]) // eslint-disable-line react-hooks/exhaustive-deps -- refresh on entry, not access-token rotation
 
+  useEffect(() => {
+    if (!checkClassPrint) return
+    const controller = new AbortController()
+    setPrintReadiness(undefined)
+    void request('/rapor-sumatif/print-readiness?' + qs, tokenRef.current, 'GET', undefined, controller.signal)
+      .then((students: ReportPrintCheck[]) => {
+        if (!controller.signal.aborted) setPrintReadiness({ key: printCheckKey, students })
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setPrintReadiness({ key: printCheckKey, error: error.message || 'Ceklis rombel gagal dimuat.' })
+      })
+    return () => controller.abort()
+  }, [checkClassPrint, printCheckKey, qs])
+
   async function run(action: () => Promise<void>) {
     setBusy(true)
     setSaveError('')
@@ -405,13 +457,14 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       else toast.info('Minta admin menetapkan mata pelajaran untuk kelas ini melalui menu Mapel Kelas.')
       return
     }
-    if (/Konflik presensi/i.test(issue)) { leave(() => navigate('/presensi')); return }
-    if (/tanggal|penandatangan|Pilih mata pelajaran|Daftar mapel/i.test(issue)) { goTo('pengaturan', !config?.date ? 'report-config-date' : !config.teacher ? 'report-config-teacher' : semester === 'Genap' && !config.principal ? 'report-config-principal' : 'report-config'); return }
-    if (/presensi/i.test(issue)) { goTo('presensi', 'report-attendance'); return }
-    if (/keputusan/i.test(issue)) { goTo('rapor', 'report-promotion'); return }
-    if (/Catatan wali/i.test(issue)) { goTo('rapor', 'report-note'); return }
-    if (/ekstrakurikuler/i.test(issue)) { goTo('rapor', 'report-extras'); return }
-    const subject = doc?.subjects.find(m => issue.startsWith(m.name + ':'))
+    if (issue.startsWith('Konflik presensi')) { leave(() => navigate('/presensi')); return }
+    if (issue.startsWith('Lengkapi tanggal dan nama penandatangan')) { goTo('pengaturan', !config?.date ? 'report-config-date' : !config.teacher ? 'report-config-teacher' : semester === 'Genap' && !config.principal ? 'report-config-principal' : 'report-config'); return }
+    if (issue.startsWith('Lengkapi rekap presensi')) { goTo('presensi', 'report-attendance'); return }
+    if (issue.startsWith('Lengkapi keputusan')) { goTo('rapor', 'report-promotion'); return }
+    if (issue.startsWith('Catatan wali')) { goTo('rapor', 'report-note'); return }
+    if (issue.startsWith('Lengkapi nama dan keterangan ekstrakurikuler')) { goTo('rapor', 'report-extras'); return }
+    const subjectName = issue.slice(0, issue.lastIndexOf(': '))
+    const subject = doc?.subjects.find(m => m.name === subjectName)
     if (subject) {
       if (!canViewGrid.includes(subject.mapelId)) {
         if (isAdmin) leave(() => navigate('/kelas-mapel'))
@@ -622,15 +675,33 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     if (!result[field]?.trim()) throw new Error('Belum ada nilai CP yang sesuai untuk deskripsi ini.')
     setSuggestion({ studentId: id, strength: result.strength, growth: result.growth || undefined, field })
   }
-  async function showPDF(kind: string, all = false, version = 0) {
+  async function showPDF(kind: string, all = false, version = 0, download = false) {
     if (hasChanges) throw new Error('Simpan perubahan sebelum membuka cetakan')
-    const path = '/rapor-sumatif/print?' + qs + '&kind=' + kind + (!all && studentId ? '&studentId=' + studentId : '') + (version ? '&version=' + version : '')
+    if (!all && !studentId) throw new Error('Pilih siswa yang akan dicetak')
+    const path = '/rapor-sumatif/print?' + qs + '&kind=' + kind + (!all ? '&studentId=' + encodeURIComponent(studentId) : '') + (version ? '&version=' + version : '')
+    if (download) {
+      try {
+        await downloadFile(path, token, 'rapor-' + kind + '.pdf')
+      } catch (error) {
+        if ((error as ApiError).status === 409) await refreshPrintChecks(all)
+        throw error
+      }
+      return
+    }
     const r = await fetch(base + path, { credentials: 'include', headers: { Authorization: 'Bearer ' + token } })
-    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.message || e.error || 'Gagal membuat PDF') }
-    const draft = !version && (all ? classHasDrafts : !finalStudent)
+    if (!r.ok) {
+      const e = await r.json().catch(() => ({}))
+      if (r.status === 409) await refreshPrintChecks(all)
+      throw new Error(e.message || e.error || 'Gagal membuat PDF')
+    }
     const filename = r.headers.get('content-disposition')?.match(/filename="?([\w-]+\.pdf)/)?.[1]
-    setPreviewName(filename || (draft ? 'draf-' : '') + 'rapor-' + kind + '.pdf')
+    setPreviewName(filename || 'rapor-' + kind + '.pdf')
     const url = URL.createObjectURL(await r.blob()); if (previewRef.current) URL.revokeObjectURL(previewRef.current); previewRef.current = url; setPreviewURL(url)
+  }
+  async function refreshPrintChecks(all: boolean) {
+    setPrintCheckRetry(retry => retry + 1)
+    setFocusTarget(all ? 'report-class-print' : 'report-print-checklist')
+    if (!all) await loadDocument().catch(() => undefined)
   }
   async function exportLedger(format: string) {
     const r = await fetch(base + '/rapor-sumatif/leger?' + qs + '&format=' + format, { credentials: 'include', headers: { Authorization: 'Bearer ' + token } })
@@ -706,6 +777,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       : 'Tidak ada perubahan pada isian rapor.')
   }
 
+  async function finalizeClass() {
+    if (!window.confirm('Finalkan seluruh rapor rombel ini? Semua isian wajib harus lengkap. Rapor yang sudah final atau terbit tetap memakai versi tersimpan.')) return
+    const result = await request('/rapor-sumatif/finalize-class?' + qs, token, 'POST', { revision: period.revision })
+    await refreshPeriod()
+    if (studentId) await loadDocument()
+    toast.success(`${result.finalized} rapor berhasil difinalkan`)
+  }
   async function updateReportStatus(status: string) {
     let reason = ''
     if (status === 'draft' && locked(studentId)) {
@@ -915,12 +993,30 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               {studentId && students.some(student => student.id === studentId && student.kelasId === kelasId) && (
                 <Button variant="outline" aria-haspopup="dialog" disabled={busy || hasChanges} onClick={() => setIdentityId(studentId)}>Buka identitas A4</Button>
               )}
-              {reportPrintKinds.map(([kind, printLabel, draftLabel]) => <Button key={kind} variant="outline" disabled={busy || hasChanges || docLoading || !studentId || !doc} onClick={() => void run(() => showPDF(kind))}>
-                {finalStudent ? 'Cetak ' + printLabel : 'Pratinjau ' + draftLabel}
-              </Button>)}
-              <Button variant="outline" disabled={busy || hasChanges || students.length === 0} onClick={() => void run(() => showPDF('lengkap', true))}>{classHasDrafts ? 'Pratinjau satu kelas' : 'Cetak lengkap satu kelas'}</Button>
+              {doc?.student.id === studentId && reportPrintKinds.map(([kind, label]) => <Button key={kind} variant="outline" disabled={busy || hasChanges || docLoading || doc.issues?.length > 0} onClick={() => void run(() => showPDF(kind))}>Cetak {label}</Button>)}
             </div>
+            {doc?.student.id === studentId && <ReportPrintChecklist issues={doc.issues || []} semester={semester} busy={busy} onIssue={openIssue} />}
           </Card>
+          {students.length > 0 && <Card id="report-class-print" tabIndex={-1} className="space-y-3 p-4">
+            <h3 className="font-bold">PDF satu rombel</h3>
+            {classPrintCheck?.error ? <p role="alert" className="text-sm">{classPrintCheck.error} <Button size="sm" variant="outline" onClick={() => setPrintCheckRetry(retry => retry + 1)}>Coba lagi</Button></p>
+              : !classPrintCheck?.students ? <p role="status" className="text-sm">Memeriksa kelengkapan rapor rombel…</p>
+              : canPrintClass ? <p role="status" className="text-sm text-green-800">✓ Semua rapor rombel lengkap.</p>
+              : classPrintIssues && classPrintIssues.length > 0 ? <details className="text-sm text-amber-800" open>
+                <summary className="cursor-pointer font-medium">{classPrintIssues.length} siswa perlu melengkapi rapor</summary>
+                <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">{classPrintIssues.map(student => <li key={student.studentId}>
+                  <button type="button" className="min-h-8 text-primary underline underline-offset-4 disabled:opacity-60" disabled={busy} onClick={() => changeFilter(() => {
+                    setStudentId(student.studentId); setFocusTarget('report-print-checklist')
+                  })}>{student.name} →</button>
+                </li>)}</ul>
+              </details> : <p className="text-sm">Belum ada rapor untuk dicetak.</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true))}>Cetak lengkap satu rombel</Button>
+              <Button variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('rapor', true, 0, true))}>Unduh PDF rapor satu rombel</Button>
+              <Button variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true, 0, true))}>Unduh PDF lengkap satu rombel</Button>
+              {canManage && !readOnly && !isArchived && <Button disabled={busy || hasChanges || !canPrintClass || !classHasDrafts} onClick={() => void run(finalizeClass)}>Finalkan rapor satu rombel</Button>}
+            </div>
+          </Card>}
           {docLoading && <p role="status" className="rounded-lg border p-4">Memuat nilai dan deskripsi terbaru untuk pemeriksaan…</p>}
           {docError && <div role="alert" className="space-y-2 rounded-lg border border-red-300 p-4 text-sm"><p>{docError}</p><Button variant="outline" disabled={busy} onClick={() => void run(loadDocument)}>Muat ulang pemeriksaan</Button></div>}
           {doc && <Card className="space-y-4 p-4"><div><h3 className="font-bold">{doc.student.nama}</h3><p className="mt-1 text-sm font-semibold text-primary">{statusLabels[reportStatus] || 'Draf'}</p>{record && record.version > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Riwayat versi final · Versi {record.version}</summary><div className="mt-2 flex flex-wrap gap-2">{Array.from({ length: record.version }, (_, i) => <Button key={i} variant="outline" size="sm" disabled={busy || dirty} onClick={() => void run(() => showPDF('rapor', false, i + 1))}>Lihat versi {i + 1}</Button>)}</div></details>}</div>
@@ -961,11 +1057,10 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               </section>
               <Button disabled={busy || !dirty} onClick={() => void saveCurrent(false, 'form').catch(() => {})}>Simpan catatan</Button>
             </fieldset>
-            {!locked(studentId) && (doc.issues.length > 0 ? <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><strong>Perlu dilengkapi sebelum final</strong><p className="mt-1">Pilih bagian di bawah untuk menuju isian yang perlu diperiksa.</p><ul className="mt-2 space-y-2">{doc.issues.map((issue, i) => <li key={i}><button type="button" className="min-h-10 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-left font-medium underline decoration-amber-400 underline-offset-4 hover:bg-amber-100 disabled:opacity-60" disabled={busy} onClick={() => openIssue(issue)}>{issue} →</button></li>)}</ul></div> : <p className="rounded-lg border border-green-300 bg-green-50 p-3 text-sm text-green-900">Isian wajib lengkap. Periksa nilai, deskripsi, dan identitas sebelum memfinalkan rapor.</p>)}
             {canManage && !isArchived && <div id="report-status" tabIndex={-1} className="space-y-2 rounded-lg border p-3">
-              <p className="text-sm text-muted-foreground">{reportStatus === 'draft' ? 'Tandai siap diperiksa untuk memulai pemeriksaan akhir. Isian wajib tetap harus lengkap sebelum rapor bisa difinalkan.' : reportStatus === 'ready' ? 'Lengkapi isian yang ditandai, lalu finalkan rapor.' : reportStatus === 'final' ? 'Setelah terbit, rapor bisa dibuka oleh orang tua.' : 'Rapor sudah tersedia untuk orang tua. Gunakan tombol cetak untuk membuat PDF.'}</p>
+              <p className="text-sm text-muted-foreground">{reportStatus === 'draft' || reportStatus === 'ready' ? 'Periksa isian wajib, lalu langsung finalkan rapor.' : reportStatus === 'final' ? 'Setelah terbit, rapor bisa dibuka oleh orang tua.' : 'Rapor sudah tersedia untuk orang tua. Gunakan tombol cetak untuk membuat PDF.'}</p>
               <div className="flex flex-wrap gap-2">
-                {nextStatus && <Button disabled={busy || hasChanges || nextStatus === 'final' && doc.issues.length > 0} onClick={() => void run(() => updateReportStatus(nextStatus))}>{reportStatusActionLabels[nextStatus]}</Button>}
+                {nextStatus && <Button disabled={busy || hasChanges || nextStatus === 'final' && doc.issues?.length > 0} onClick={() => void run(() => updateReportStatus(nextStatus))}>{reportStatusActionLabels[nextStatus]}</Button>}
                 {reportStatus !== 'draft' && <Button variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => updateReportStatus('draft'))}>{locked(studentId) ? 'Buka revisi' : 'Kembalikan ke draf'}</Button>}
               </div>
             </div>}
@@ -1002,6 +1097,6 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
         setSuggestion(suggestionQueue[0] || null); setSuggestionQueue(rows => rows.slice(1))
       }}>Terapkan pada draf</Button><Button variant="outline" onClick={() => { setSuggestion(null); setSuggestionQueue([]) }}>Batal</Button></div>
     </Card></div>}
-    {previewURL && <div role="dialog" aria-modal="true" aria-label="Pratinjau cetak rapor" className="fixed inset-0 z-50 flex flex-col bg-background p-4"><div className="mb-3 flex items-center gap-3"><strong>{previewName.startsWith('draf-') ? 'Pratinjau draf' : 'Pratinjau PDF'}</strong><a href={previewURL} download={previewName} className="underline">{previewName.startsWith('draf-') ? 'Unduh PDF draf' : 'Unduh PDF'}</a><Button className="ml-auto" variant="outline" onClick={() => setPreviewURL('')}>Tutup</Button></div><iframe title="PDF rapor" src={previewURL} className="w-full flex-1 rounded-lg border" /></div>}
+    {previewURL && <div role="dialog" aria-modal="true" aria-label="Pratinjau cetak rapor" className="fixed inset-0 z-50 flex flex-col bg-background p-4"><div className="mb-3 flex items-center gap-3"><strong>Pratinjau PDF</strong><a href={previewURL} download={previewName} className="underline">Unduh PDF</a><Button className="ml-auto" variant="outline" onClick={() => setPreviewURL('')}>Tutup</Button></div><iframe title="PDF rapor" src={previewURL} className="w-full flex-1 rounded-lg border" /></div>}
   </div>
 }

@@ -14,10 +14,10 @@ export function ReportWorkflowGuide({ current, ready, canReview, canScore, readO
       ? ['Isi nilai', 'Nilai per CP dan deskripsi tersimpan otomatis setelah Anda berhenti mengisi.', 'nilai', 'report-scores']
       : ['Lihat nilai dan deskripsi', 'Periksa nilai yang tersimpan untuk mata pelajaran ini.', 'nilai', 'report-scores'],
     ...(canReview ? [
-      ['Periksa rapor', 'Pilih siswa. Periksa nilai, presensi, dan daftar isian yang perlu dilengkapi.', 'rapor', 'report-student'],
+      ['Periksa dan cetak rapor', 'Buka ceklis siswa. Cetak atau unduh PDF setelah semua isian wajib lengkap.', 'rapor', 'report-student'],
       readOnly
         ? ['Lihat hasil rapor', 'Buka rapor atau riwayat versi yang tersedia.', 'rapor', 'report-status']
-        : ['Finalkan dan terbitkan', 'Tandai siap, finalkan, lalu terbitkan untuk orang tua.', 'rapor', 'report-status'],
+        : ['Finalkan dan terbitkan', 'Finalkan untuk mengunci versi rapor, lalu terbitkan agar orang tua bisa membukanya.', 'rapor', 'report-status'],
     ] : []),
   ]
   return <section aria-label="Langkah pengisian rapor" className="rounded-xl border border-primary/25 bg-primary/5 p-4">

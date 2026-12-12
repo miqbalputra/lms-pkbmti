@@ -114,18 +114,22 @@ func TestReportNarrativePreservesHistoricalData(t *testing.T) {
 					t.Fatal("grid regenerated a frozen description")
 				}
 			}
-			for _, print := range []struct{ query, filename string }{
-				{"&studentId=" + students[1].ID, "rapor-lengkap.pdf"},
-				{"&studentId=" + students[1].ID + "&version=1", "rapor-lengkap.pdf"},
-				{"&studentId=" + students[0].ID, "draf-rapor-lengkap.pdf"},
-				{"", "draf-rapor-lengkap.pdf"},
+			for _, print := range []struct {
+				query    string
+				status   int
+				filename string
+			}{
+				{"&studentId=" + students[1].ID, 200, "inline; filename=rapor-lengkap.pdf"},
+				{"&studentId=" + students[1].ID + "&version=1", 200, "inline; filename=rapor-lengkap.pdf"},
+				{"&studentId=" + students[0].ID, 409, ""},
+				{"", 409, ""},
 			} {
 				res, err := makeRequest(app, "GET", "/api/rapor-sumatif/print"+qs+"&kind=lengkap"+print.query, token, nil, "")
 				if err != nil {
 					t.Fatal(err)
 				}
 				res.Body.Close()
-				if res.StatusCode != 200 || res.Header.Get("Content-Disposition") != "inline; filename="+print.filename {
+				if res.StatusCode != print.status || res.Header.Get("Content-Disposition") != print.filename {
 					t.Fatalf("print %q returned %d and %q", print.query, res.StatusCode, res.Header.Get("Content-Disposition"))
 				}
 			}

@@ -147,11 +147,10 @@ test('isian aman, pemeriksaan terbaru, kunci periode jelas, dan panduan wajib', 
   await prompt.getByRole('button', { name: 'Simpan & lanjutkan', exact: true }).click()
   await expect(page.getByText('Ketidakhadiran: Sakit 2 hari · Izin 0 hari · Tanpa keterangan 0 hari', { exact: true })).toBeVisible()
   await page.getByLabel('Peserta didik rapor').selectOption({ label: 'Siswa A · Draf' })
-  for (const name of ['Siap diperiksa', 'Finalkan rapor', 'Terbitkan untuk orang tua']) {
+  for (const name of ['Finalkan rapor', 'Terbitkan untuk orang tua']) {
     const button = page.getByRole('button', { name, exact: true })
     await expect(button).toBeEnabled()
     await button.click()
-    if (name === 'Siap diperiksa') await expect(page.getByText('Siap diperiksa wali kelas', { exact: true })).toBeVisible()
     if (name === 'Finalkan rapor') await expect(page.getByText('Final · versi terkunci', { exact: true })).toBeVisible()
   }
   await expect(page.getByText('Terbit · tersedia untuk orang tua', { exact: true })).toBeVisible()

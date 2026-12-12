@@ -580,12 +580,6 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.SetXY(175, 285)
 		p.CellFormat(25, 4, fmt.Sprintf("Halaman | %d", page), "", 0, "R", false, 0, "")
 	}
-	if d.printDraft {
-		p.SetFont("Report", "B", 11)
-		p.SetTextColor(153, 27, 27)
-		p.SetXY(10, 6)
-		p.CellFormat(190, 6, "DRAF - BELUM FINAL", "", 0, "C", false, 0, "")
-	}
 }
 func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate string) error {
 	p := reportPDF()
@@ -593,9 +587,7 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate strin
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {
 		return err
 	}
-	hasDraft := false
 	for _, d := range docs {
-		hasDraft = hasDraft || d.printDraft
 		if kind == "cover" || kind == "lengkap" {
 			reportRenderTemplate(p, templates[1], d, 1, 45, 0)
 		}
@@ -607,6 +599,9 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate strin
 		if kind == "rapor" || kind == "lengkap" {
 			general, empower := []ReportSubject{}, []ReportSubject{}
 			for i, m := range d.Subjects {
+				if strings.TrimSpace(m.Name) == "" {
+					continue
+				}
 				if m.Number == 0 {
 					m.Number = i + 1
 				}
@@ -616,42 +611,17 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate strin
 					general = append(general, m)
 				}
 			}
-			if d.printDraft {
-				for i, draftPage := range reportDraftPages(p, templates[0], d, general, empower) {
-					reportRenderTemplate(p, draftPage, d, 1, len(draftPage.Rows), i+1)
-				}
-				continue
+			for i, page := range reportDraftPages(p, templates[0], d, general, empower) {
+				reportRenderTemplate(p, page, d, 1, len(page.Rows), i+1)
 			}
-			// Preserve the original pagination for finalized and published reports.
-			original := d
-			d.Subjects = make([]ReportSubject, 10)
-			copy(d.Subjects, general[:min(8, len(general))])
-			copy(d.Subjects[8:], empower[max(0, len(empower)-2):])
-			page := 1
-			page += reportRenderAdaptive(p, templates[0], d, 1, 24, page)
-			page += reportRenderAdaptive(p, templates[0], d, 25, 35, page)
-			// Additional subjects reuse the original five-subject table before the
-			// summary and signature pages, keeping the original type and cell sizes.
-			for _, extra := range [][]ReportSubject{general[min(8, len(general)):], empower[:max(0, len(empower)-2)]} {
-				for start := 0; start < len(extra); start += 5 {
-					continued := original
-					continued.Subjects = make([]ReportSubject, 10)
-					copy(continued.Subjects[3:], extra[start:min(start+5, len(extra))])
-					page += reportRenderAdaptive(p, templates[0], continued, 25, 35, page)
-				}
-			}
-			page += reportRenderAdaptive(p, templates[0], d, 36, 70, page)
 		}
 	}
 	if p.Error() != nil {
 		return p.Error()
 	}
 	c.Set("Content-Type", "application/pdf")
-	filename := "rapor-" + kind + ".pdf"
-	if hasDraft {
-		filename = "draf-" + filename
-	}
-	c.Set("Content-Disposition", "inline; filename="+filename)
+	c.Set("Cache-Control", "no-store")
+	c.Set("Content-Disposition", "inline; filename=rapor-"+kind+".pdf")
 	return p.Output(c.Response().BodyWriter())
 }
 func (s *Server) reportPrint(c *fiber.Ctx) error {
@@ -692,26 +662,63 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		}
 		return reportSendPDF(c, []ReportDocument{d}, kind, identityDate)
 	}
-	roster, err := s.reportRoster(s.db, k)
+	docs, readiness, err := s.reportPrintDocuments(k, p, c.Query("studentId"))
 	if err != nil {
 		return err
-	}
-	docs := []ReportDocument{}
-	for _, pd := range roster {
-		if c.Query("studentId") != "" && pd.ID != c.Query("studentId") {
-			continue
-		}
-		d, record, e := s.buildReport(s.db, k, p, pd.ID)
-		if e != nil {
-			return e
-		}
-		d.printDraft = record.Status != "final" && record.Status != "published"
-		docs = append(docs, d)
 	}
 	if len(docs) == 0 {
 		return fiber.NewError(404, "Tidak ada siswa untuk dicetak")
 	}
+	for _, student := range readiness {
+		if len(student.Issues) > 0 {
+			c.Set("Cache-Control", "no-store")
+			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Rapor belum lengkap. Periksa ceklis kelengkapan sebelum mengunduh.", "students": readiness})
+		}
+	}
 	return reportSendPDF(c, docs, kind, identityDate)
+}
+
+type reportPrintCheck struct {
+	StudentID string   `json:"studentId"`
+	Name      string   `json:"name"`
+	Issues    []string `json:"issues"`
+}
+
+func (s *Server) reportPrintDocuments(k Kelas, p ReportPeriod, studentID string) ([]ReportDocument, []reportPrintCheck, error) {
+	roster, err := s.reportRoster(s.db, k)
+	if err != nil {
+		return nil, nil, err
+	}
+	docs := make([]ReportDocument, 0, len(roster))
+	checks := make([]reportPrintCheck, 0, len(roster))
+	for _, student := range roster {
+		if studentID != "" && student.ID != studentID {
+			continue
+		}
+		doc, _, err := s.buildReportForStudent(s.db, k, p, student)
+		if err != nil {
+			return nil, nil, err
+		}
+		docs = append(docs, doc)
+		checks = append(checks, reportPrintCheck{StudentID: student.ID, Name: student.Nama, Issues: doc.Issues})
+	}
+	return docs, checks, nil
+}
+
+func (s *Server) reportPrintReadiness(c *fiber.Ctx) error {
+	k, p, err := s.reportScope(c, false)
+	if err != nil {
+		return err
+	}
+	if err = s.scopeKelas(c, k.ID); err != nil {
+		return err
+	}
+	_, checks, err := s.reportPrintDocuments(k, p, "")
+	if err != nil {
+		return err
+	}
+	c.Set("Cache-Control", "no-store")
+	return c.JSON(checks)
 }
 func (s *Server) reportLedger(c *fiber.Ctx) error {
 	k, p, err := s.reportScope(c, false)

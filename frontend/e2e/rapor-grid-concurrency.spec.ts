@@ -1,4 +1,3 @@
-import { writeFile } from 'node:fs/promises'
 import { expect, test } from '@playwright/test'
 import { saveFixtureGradeCP } from './report-grade-cp-fixture'
 
@@ -84,18 +83,15 @@ test('input rapor menjaga nilai dan deskripsi saat dua pengguna menyimpan', asyn
   expect(saved.scores).toEqual(expect.arrayContaining([expect.objectContaining({ studentId: idA, value: 91 }), expect.objectContaining({ studentId: idB, value: 74 })]))
   expect(saved.narratives).toContainEqual(expect.objectContaining(narrative))
 
-  // The review is available in the same period, with an explicit partial score and draft export.
+  // The checklist shows the partial score and links back to the corresponding mapel.
   await page.getByRole('button', { name: 'Periksa rapor siswa', exact: true }).click()
   await page.getByLabel('Peserta didik rapor').selectOption({ label: 'Siswa A · Draf' })
   await expect(page.getByText('1 dari 2 CP terisi', { exact: true })).toBeVisible()
-  const printing = page.waitForResponse(r => r.url().includes('/rapor-sumatif/print?'))
-  await page.getByRole('button', { name: 'Pratinjau draf', exact: true }).click()
-  const pdf = await printing
-  expect(pdf.status()).toBe(200)
-  expect(pdf.headers()['content-disposition']).toContain('draf-rapor-rapor.pdf')
-  await expect(page.getByRole('link', { name: 'Unduh PDF draf', exact: true })).toBeVisible()
-  if (process.env.E2E_REPORT_OUTPUT) await writeFile(process.env.E2E_REPORT_OUTPUT + '/sample-draf-rapor.pdf', await pdf.body())
-  await page.getByRole('button', { name: 'Tutup', exact: true }).click()
-  await page.getByRole('button', { name: 'Siap diperiksa', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Cetak rapor', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Unduh PDF rapor satu rombel', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Finalkan rapor', exact: true })).toBeDisabled()
+  const checklist = page.getByRole('region', { name: 'Ceklis kelengkapan rapor' })
+  await expect(checklist.getByText('Presensi · OK')).toBeVisible()
+  await checklist.getByRole('button', { name: /Bahasa Indonesia: nilai CP belum lengkap/ }).click()
+  await expect(studentA).toHaveValue('91')
 })

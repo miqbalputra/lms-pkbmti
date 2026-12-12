@@ -155,7 +155,6 @@ func TestReportDraftPacksSubjectsAcrossFormerPageBreak(t *testing.T) {
 		Student: PesertaDidik{Nama: "Siswa Contoh", NIS: "001"},
 		Class:   Kelas{Jenjang: 1, TahunAjaran: TahunAjaran{NamaTahunAjaran: "2026/2027"}},
 		Scope:   ReportScope{Semester: "Ganjil"}, Config: ReportConfig{Program: "PAKET A", Phase: "A"},
-		printDraft: true,
 	}
 	score := 81.0
 	general := []ReportSubject{}

@@ -239,8 +239,8 @@ func reportRowsHeight(rows []int, heights []float64) float64 {
 	return total * 25.4 / 72
 }
 
-// Drafts use the workbook's cell geometry but let subjects and summary rows
-// flow through the remaining space instead of reserving a page per section.
+// Reports use the workbook's cell geometry and render only actual subjects.
+// Summary rows flow through the remaining space.
 func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, general, empower []ReportSubject) []reportTemplate {
 	t = reportStyledTemplate(t)
 	values := reportValues(d, t.Name)

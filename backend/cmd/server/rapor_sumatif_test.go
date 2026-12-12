@@ -268,14 +268,31 @@ func TestReportLifecycle(t *testing.T) {
 	if len(result.Document.Issues) > 0 || *result.Document.Subjects[0].Score != 85 {
 		t.Fatalf("document issues: %v", result.Document.Issues)
 	}
+	printURL := "/api/rapor-sumatif/print" + qs
+	if pdf := call("GET", printURL+"&studentId="+students[0].ID, nil, 200); !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		t.Fatal("complete draft did not produce a PDF")
+	}
+	var checks []reportPrintCheck
+	json.Unmarshal(call("GET", "/api/rapor-sumatif/print-readiness"+qs, nil, 200), &checks)
+	if len(checks) != 2 || checks[0].StudentID != students[0].ID || len(checks[0].Issues) != 0 || len(checks[1].Issues) == 0 {
+		t.Fatalf("wrong checklist for mixed readiness: %+v", checks)
+	}
+	call("GET", printURL, nil, 409)
+	call("GET", printURL+"&studentId="+students[1].ID, nil, 409)
 	status := func(next string, expected int) {
 		data := call("POST", docURL+"/status"+qs, fiber.Map{"revision": p.Revision, "status": next}, expected)
 		if expected == 200 {
 			json.Unmarshal(data, &p)
 		}
 	}
-	status("final", 409)
-	status("ready", 200)
+	call("POST", "/api/rapor-sumatif/finalize-class"+qs, fiber.Map{"revision": p.Revision}, 409)
+	var unchanged ReportPeriod
+	s.db.First(&unchanged, "id = ?", p.ID)
+	var premature int64
+	s.db.Model(&ReportRevision{}).Count(&premature)
+	if unchanged.Revision != p.Revision || premature != 0 {
+		t.Fatal("failed class finalization changed existing reports")
+	}
 	status("final", 200)
 	call("PUT", "/api/rapor-sumatif/grid"+qs+"&mapelId="+mp.ID, reportGridInput{Revision: p.Revision, CPs: grid.CPs, Scores: []ReportScore{{CPID: grid.CPs[0].ID, StudentID: students[0].ID}}}, 409)
 	status("published", 200)
@@ -299,7 +316,7 @@ func TestReportLifecycle(t *testing.T) {
 	if !result.Document.Subjects[0].Stale {
 		t.Fatal("manual description must be marked stale")
 	}
-	call("GET", "/api/rapor-sumatif/print"+qs+"&studentId="+students[0].ID, nil, 200)
+	call("GET", printURL+"&studentId="+students[0].ID, nil, 409)
 	for _, format := range []string{"xlsx", "pdf"} {
 		data := call("GET", "/api/rapor-sumatif/leger"+qs+"&format="+format, nil, 200)
 		if len(data) < 500 {
@@ -321,6 +338,35 @@ func TestReportLifecycle(t *testing.T) {
 	s.db.Model(&ReportRevision{}).Count(&revisions)
 	if revisions != 2 {
 		t.Fatalf("revision history overwritten: %d", revisions)
+	}
+	// Finish the other student's draft in one class action, preserving the
+	// published student's snapshot and both historical versions.
+	var published ReportRecord
+	s.db.Where("period_id = ? AND student_id = ?", p.ID, students[0].ID).First(&published)
+	for i := range scores {
+		scores[i].StudentID = students[1].ID
+	}
+	json.Unmarshal(call("PUT", "/api/rapor-sumatif/grid"+qs+"&mapelId="+mp.ID, reportGridInput{Revision: p.Revision, CPs: grid.CPs, Scores: scores}, 200), &grid)
+	p = grid.Period
+	if pdf := call("GET", printURL+"&kind=lengkap", nil, 200); !bytes.HasPrefix(pdf, []byte("%PDF-")) {
+		t.Fatal("complete rombel did not produce a combined PDF before finalization")
+	}
+	var batch struct {
+		Finalized int
+		Period    ReportPeriod
+	}
+	json.Unmarshal(call("POST", "/api/rapor-sumatif/finalize-class"+qs, fiber.Map{"revision": p.Revision}, 200), &batch)
+	if batch.Finalized != 1 {
+		t.Fatalf("expected one new final report, got %d", batch.Finalized)
+	}
+	var preserved ReportRecord
+	s.db.First(&preserved, "id = ?", published.ID)
+	if preserved.Snapshot != published.Snapshot || preserved.Version != published.Version || preserved.Status != "published" {
+		t.Fatal("class finalization changed published data")
+	}
+	json.Unmarshal(call("POST", "/api/rapor-sumatif/finalize-class"+qs, fiber.Map{"revision": batch.Period.Revision}, 200), &batch)
+	if batch.Finalized != 0 {
+		t.Fatal("repeated class finalization created duplicate versions")
 	}
 }
 
@@ -550,8 +596,20 @@ func TestReportPDFLayout(t *testing.T) {
 	}
 	defer res.Body.Close()
 	upper, _ := io.ReadAll(res.Body)
-	if got := len(pages.FindAll(upper, -1)); got != 8 {
-		t.Fatalf("upper class bundle has %d pages, want 8", got)
+	if got := len(pages.FindAll(upper, -1)); got != 7 {
+		t.Fatalf("upper class bundle has %d pages, want 7", got)
+	}
+	// Legacy documents may contain empty subject slots. They must not create
+	// table rows or extra pages when printed as finalized reports.
+	d.Subjects = append(d.Subjects, make([]ReportSubject, 30)...)
+	legacy, err := app.Test(httptest.NewRequest("GET", "/pdf", nil), -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyPDF, err := io.ReadAll(legacy.Body)
+	legacy.Body.Close()
+	if err != nil || legacy.StatusCode != 200 || len(pages.FindAll(legacyPDF, -1)) != 7 {
+		t.Fatal("empty legacy subject slots created extra PDF rows or pages")
 	}
 	if directory := os.Getenv("RAPOR_QA_OUTPUT"); directory != "" {
 		if err = os.WriteFile(filepath.Join(directory, "rapor-upper.pdf"), upper, 0644); err != nil {
