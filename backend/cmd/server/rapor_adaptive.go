@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/jung-kurt/gofpdf"
@@ -239,6 +241,18 @@ func reportRowsHeight(rows []int, heights []float64) float64 {
 	return total * 25.4 / 72
 }
 
+// Keep the workbook's column widths and merged borders. Long names can
+// still enlarge the row pair when they wrap in the subject column.
+func reportFitSubjectRows(p *gofpdf.Fpdf, t reportTemplate, row int, values map[string]string) reportTemplate {
+	t = reportMergeSingleDescriptions(t, values)
+	t.Rows = slices.Clone(t.Rows)
+	t.Rows[row-1], t.Rows[row] = 12, 12
+	if strings.TrimSpace(values[fmt.Sprintf("N%d", row+1)]) == "" {
+		t.Rows[row] = 1
+	}
+	return reportGrowDescriptions(p, t, values)
+}
+
 // Reports use the workbook's cell geometry and render only actual subjects.
 // Summary rows flow through the remaining space.
 func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, general, empower []ReportSubject) []reportTemplate {
@@ -249,6 +263,15 @@ func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, genera
 	page := reportPageFragment(t, first, values, grown.Rows, false)
 	height := reportRowsHeight(first, grown.Rows)
 	var pages []reportTemplate
+	startPage := func(template reportTemplate, values map[string]string, heights []float64, repeatHeader int) {
+		pages = append(pages, page)
+		var header []int
+		if repeatHeader != 0 {
+			header = []int{repeatHeader}
+		}
+		page = reportPageFragment(template, header, values, heights, true)
+		height = reportRowsHeight(header, heights)
+	}
 
 	appendBlock := func(template reportTemplate, block reportRowBlock, heights []float64, repeatHeader, spacer int) {
 		needed := reportRowsHeight(block.rows, heights)
@@ -257,14 +280,11 @@ func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, genera
 			before = []int{spacer}
 		}
 		gap := reportRowsHeight(before, heights)
+		if height+gap+needed > reportBodyHeight && height+needed <= reportBodyHeight {
+			gap = 0
+		}
 		if height+gap+needed > reportBodyHeight {
-			pages = append(pages, page)
-			var header []int
-			if repeatHeader != 0 {
-				header = []int{repeatHeader}
-			}
-			page = reportPageFragment(template, header, block.values, heights, true)
-			height = reportRowsHeight(header, heights)
+			startPage(template, block.values, heights, repeatHeader)
 		} else if gap > 0 {
 			reportAppendFragment(&page, template, before, block.values, heights)
 			height += gap
@@ -283,19 +303,26 @@ func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, genera
 			sample.Subjects = make([]ReportSubject, group.slot+1)
 			sample.Subjects[group.slot] = subject
 			subjectValues := reportValues(sample, t.Name)
-			template := reportMergeSingleDescriptions(t, subjectValues)
-			measured := reportGrowDescriptions(p, template, subjectValues)
 			row := reportSubjectRows[group.slot]
-			blocks := reportAdaptiveBlocks(p, template, measured, sample, subjectValues, row, row+1, false)
-			for j, block := range blocks {
-				if i == 0 && j == 0 {
-					block.rows = append([]int{group.label}, block.rows...)
+			rows := []int{row, row + 1}
+			if i == 0 {
+				rows = []int{group.label, row, row + 1}
+			}
+			template := reportFitSubjectRows(p, t, row, subjectValues)
+			remaining := reportBodyHeight - height
+			fresh := reportBodyHeight - reportRowsHeight([]int{25}, template.Rows)
+			needed := reportRowsHeight(rows, template.Rows)
+			// Keep short subjects intact. Split when a long subject would
+			// leave substantial unused space or cannot fit on a fresh page.
+			if needed <= remaining || (remaining < 48 && needed <= fresh) {
+				appendBlock(template, reportRowBlock{rows, subjectValues}, template.Rows, 25, 0)
+				continue
+			}
+			for i, fragment := range reportSplitSubject(p, t, row, rows, subjectValues, remaining, fresh) {
+				if i > 0 {
+					startPage(fragment.template, fragment.block.values, fragment.template.Rows, 25)
 				}
-				heights := measured.Rows
-				if len(blocks) > 1 {
-					heights = reportGrowDescriptions(p, template, block.values).Rows
-				}
-				appendBlock(template, block, heights, 25, 0)
+				appendBlock(fragment.template, fragment.block, fragment.template.Rows, 25, 0)
 			}
 		}
 	}
@@ -315,6 +342,61 @@ func reportDraftPages(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, genera
 		appendBlock(summary, block, measured.Rows, repeatHeader, spacer)
 	}
 	return append(pages, page)
+}
+
+type reportSubjectFragment struct {
+	template reportTemplate
+	block    reportRowBlock
+}
+
+func reportSplitSubject(p *gofpdf.Fpdf, t reportTemplate, row int, firstRows []int, values map[string]string, remaining, fresh float64) []reportSubjectFragment {
+	strengthCell, growthCell := fmt.Sprintf("N%d", row), fmt.Sprintf("N%d", row+1)
+	nameCell := fmt.Sprintf("C%d", row)
+	var strength, growth []string
+	if strings.TrimSpace(values[strengthCell]) != "" {
+		strength, _ = reportDescriptionLines(p, t, values[strengthCell])
+	}
+	if strings.TrimSpace(values[growthCell]) != "" {
+		growth, _ = reportDescriptionLines(p, t, values[growthCell])
+	}
+	if len(strength)+len(growth) == 0 {
+		return []reportSubjectFragment{{reportFitSubjectRows(p, t, row, values), reportRowBlock{firstRows, values}}}
+	}
+	var fragments []reportSubjectFragment
+	rows := firstRows
+	for len(strength)+len(growth) > 0 {
+		measure := func(count int) reportSubjectFragment {
+			v := maps.Clone(values)
+			a := min(count, len(strength))
+			v[strengthCell] = strings.Join(strength[:a], "\n")
+			v[growthCell] = strings.Join(growth[:count-a], "\n")
+			if a == 0 {
+				v[strengthCell], v[growthCell] = v[growthCell], ""
+			}
+			if len(fragments) > 0 {
+				v[nameCell] += " (lanjutan)"
+			}
+			return reportSubjectFragment{reportFitSubjectRows(p, t, row, v), reportRowBlock{rows, v}}
+		}
+		fitting := func(space float64) int {
+			return sort.Search(len(strength)+len(growth), func(i int) bool {
+				fragment := measure(i + 1)
+				return reportRowsHeight(rows, fragment.template.Rows) > space
+			})
+		}
+		count := fitting(remaining)
+		if count < 2 && remaining < fresh {
+			count = fitting(fresh)
+		}
+		count = max(1, count)
+		fragment := measure(count)
+		fragments = append(fragments, fragment)
+		a := min(count, len(strength))
+		strength, growth = strength[a:], growth[count-a:]
+		remaining = fresh
+		rows = []int{row, row + 1}
+	}
+	return fragments
 }
 
 func reportAdaptiveBlocks(p *gofpdf.Fpdf, t, grown reportTemplate, d ReportDocument, values map[string]string, start, to int, summary bool) []reportRowBlock {
@@ -349,7 +431,7 @@ func reportAdaptiveBlocks(p *gofpdf.Fpdf, t, grown reportTemplate, d ReportDocum
 			case 46:
 				end = 49
 			case 51:
-				end = 70
+				end = 55
 			case 56:
 				end = 70
 			case 61:

@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -62,6 +63,7 @@ func TestReportDescriptionAlignmentByLineCount(t *testing.T) {
 	}{
 		{"single line", "Mampu membaca dengan lancar.", 1},
 		{"two wrapped lines", "Mampu membaca teks dengan lancar dan menjelaskan isi bacaan secara runtut.", 2},
+		{"long paragraph", strings.Repeat("Mampu membaca teks dengan lancar dan menjelaskan isi bacaan secara runtut. ", 2), 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := reportPDF()
@@ -78,7 +80,7 @@ func TestReportDescriptionAlignmentByLineCount(t *testing.T) {
 			if err := p.Output(&out); err != nil {
 				t.Fatal(err)
 			}
-			if wordSpacing.Match(out.Bytes()) != (tc.lines > 1) {
+			if wordSpacing.Match(out.Bytes()) != (tc.lines > 3) {
 				t.Fatal("PDF applied unexpected word spacing")
 			}
 			position := textPosition.FindSubmatch(out.Bytes())

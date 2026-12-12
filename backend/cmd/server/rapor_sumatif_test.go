@@ -576,8 +576,8 @@ func TestReportPDFLayout(t *testing.T) {
 		}
 	}
 	pages := regexp.MustCompile(`/Type /Page\b`)
-	if got := len(pages.FindAll(data, -1)); got != 6 {
-		t.Fatalf("bundle with combined signatures has %d pages, want 6", got)
+	if got := len(pages.FindAll(data, -1)); got != 5 {
+		t.Fatalf("bundle with combined signatures has %d pages, want 5", got)
 	}
 	for _, name := range []string{"Ilmu Pengetahuan Alam", "Ilmu Pengetahuan Sosial", "Bahasa Inggris", "Proyek Pemberdayaan"} {
 		value := 86.0
@@ -596,8 +596,9 @@ func TestReportPDFLayout(t *testing.T) {
 	}
 	defer res.Body.Close()
 	upper, _ := io.ReadAll(res.Body)
-	if got := len(pages.FindAll(upper, -1)); got != 7 {
-		t.Fatalf("upper class bundle has %d pages, want 7", got)
+	upperPages := len(pages.FindAll(upper, -1))
+	if upperPages != 5 {
+		t.Fatalf("upper class bundle has %d pages, want 5", upperPages)
 	}
 	// Legacy documents may contain empty subject slots. They must not create
 	// table rows or extra pages when printed as finalized reports.
@@ -608,7 +609,7 @@ func TestReportPDFLayout(t *testing.T) {
 	}
 	legacyPDF, err := io.ReadAll(legacy.Body)
 	legacy.Body.Close()
-	if err != nil || legacy.StatusCode != 200 || len(pages.FindAll(legacyPDF, -1)) != 7 {
+	if err != nil || legacy.StatusCode != 200 || len(pages.FindAll(legacyPDF, -1)) != upperPages {
 		t.Fatal("empty legacy subject slots created extra PDF rows or pages")
 	}
 	if directory := os.Getenv("RAPOR_QA_OUTPUT"); directory != "" {

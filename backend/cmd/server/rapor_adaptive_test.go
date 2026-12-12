@@ -145,6 +145,43 @@ func TestReportAdaptiveRows(t *testing.T) {
 	}
 }
 
+func TestReportCompactSubjectRowsAndContinuation(t *testing.T) {
+	var templates []reportTemplate
+	if err := json.Unmarshal(reportLayout, &templates); err != nil {
+		t.Fatal(err)
+	}
+	base := reportStyledTemplate(templates[0])
+	p := reportPDF()
+	short := map[string]string{"C19": "Matematika", "N19": "Mampu menjumlahkan bilangan."}
+	compact := reportFitSubjectRows(p, base, 19, short)
+	if compact.Rows[18]+compact.Rows[19] >= (base.Rows[18]+base.Rows[19])/2 || !slices.Contains(compact.Merges, "N19:AD20") {
+		t.Fatal("a short single description did not compact into one cell")
+	}
+	paired := reportFitSubjectRows(p, base, 38, map[string]string{"C38": "Keterampilan", "N38": "Mampu membuat anyaman.", "N39": "Perlu berlatih mengukur."})
+	if !slices.Contains(paired.Merges, "N38:AD38") || !slices.Contains(paired.Merges, "N39:AD39") {
+		t.Fatal("paired descriptions lost their dividing line")
+	}
+	strength := strings.Repeat("Mampu membaca teks dan merangkum hasil pengamatan secara mandiri. ", 35) + "AKHIR CAPAIAN"
+	growth := strings.Repeat("Perlu berlatih menjelaskan hasilnya dengan kalimat yang runtut. ", 30) + "AKHIR PENGUATAN"
+	values := map[string]string{"A19": "1", "C19": "Bahasa Indonesia", "K19": "85", "N19": strength, "N20": growth}
+	fragments := reportSplitSubject(p, base, 19, []int{18, 19, 20}, values, 65, 245)
+	var displayed []string
+	for i, fragment := range fragments {
+		room := 245.0
+		if i == 0 {
+			room = 65
+		}
+		height := reportRowsHeight(fragment.block.rows, fragment.template.Rows)
+		if height > room || (i < len(fragments)-1 && room-height > 12) {
+			t.Fatalf("unexpected space on part %d: used %.1f out of %.1f mm", i+1, height, room)
+		}
+		displayed = append(displayed, fragment.block.values["N19"], fragment.block.values["N20"])
+	}
+	if len(fragments) < 2 || !slices.Equal(strings.Fields(strings.Join(displayed, " ")), strings.Fields(strength+" "+growth)) {
+		t.Fatal("description content or order changed when splitting pages")
+	}
+}
+
 func TestReportDraftPacksSubjectsAcrossFormerPageBreak(t *testing.T) {
 	var templates []reportTemplate
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {
