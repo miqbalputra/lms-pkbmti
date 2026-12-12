@@ -18,6 +18,8 @@ import (
 
 const reportSignaturePrefix = "data:image/png;base64,"
 const defaultReportPrincipal = "Muhamad Riana Yudianto, S.Kom."
+const identityStampHeightMM = 40.0
+const identityStampNameOverlapMM = 2.0
 
 //go:embed rapor_assets/identity-principal-stamp.png
 var identityPrincipalStamp []byte
@@ -53,8 +55,15 @@ func trimIdentitySignature(data []byte) []byte {
 	return output.Bytes()
 }
 
-func reportIdentitySignature(config ReportConfig) string {
+func reportIdentityStampHeight(config ReportConfig) float64 {
 	if strings.EqualFold(strings.TrimSpace(config.Principal), defaultReportPrincipal) {
+		return identityStampHeightMM
+	}
+	return 0
+}
+
+func reportIdentitySignature(config ReportConfig) string {
+	if reportIdentityStampHeight(config) > 0 {
 		return defaultIdentitySignature()
 	}
 	if validSignature(config.PrincipalSignature) {
@@ -74,10 +83,17 @@ func reportDrawIdentitySignature(p *gofpdf.Fpdf, config ReportConfig, left, top,
 	}
 	scale := min(48/float64(size.Width), (bottom-top)/float64(size.Height))
 	width, height := float64(size.Width)*scale, float64(size.Height)*scale
+	x, y := left+max(0, (43-width)/2), top+(bottom-top-height)/2
+	if stampHeight := reportIdentityStampHeight(config); stampHeight > 0 {
+		// The round stamp fills nearly the full height of the trimmed artwork.
+		height = stampHeight
+		width = height * float64(size.Width) / float64(size.Height)
+		x, y = left+4, top
+	}
 	key := fmt.Sprintf("identity-principal-%x", sha256.Sum256(data))
 	options := gofpdf.ImageOptions{ImageType: "PNG"}
 	p.RegisterImageOptionsReader(key, options, bytes.NewReader(data))
-	p.ImageOptions(key, left+max(0, (43-width)/2), top+(bottom-top-height)/2, width, height, false, options, 0, "")
+	p.ImageOptions(key, x, y, width, height, false, options, 0, "")
 }
 
 func reportSignatureCount(d ReportDocument) int {

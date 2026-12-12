@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"testing"
 	"time"
@@ -64,6 +66,7 @@ func TestReportStudentIdentity(t *testing.T) {
 		CanEdit, CanEditAdmission bool
 		Revision                  int
 		PrincipalSignature        string
+		PrincipalStampHeightMM    float64 `json:"principalStampHeightMm"`
 		Date                      string
 	}
 	read := func(token string) state {
@@ -85,6 +88,9 @@ func TestReportStudentIdentity(t *testing.T) {
 	}
 	if !validSignature(got.PrincipalSignature) || got.PrincipalSignature != defaultIdentitySignature() {
 		t.Fatal("identity preview does not use the supplied signature and stamp")
+	}
+	if got.PrincipalStampHeightMM != 40 {
+		t.Fatalf("identity stamp height = %v mm, want 40 mm", got.PrincipalStampHeightMM)
 	}
 	if got.Date != "" {
 		t.Fatalf("identity used a date before an admin set one: %q", got.Date)
@@ -160,5 +166,13 @@ func TestReportStudentIdentity(t *testing.T) {
 	}
 	if !bytes.Contains(pdf, []byte("/Subtype /Image")) {
 		t.Fatal("identity PDF does not contain the principal signature")
+	}
+	if directory := os.Getenv("RAPOR_QA_OUTPUT"); directory != "" {
+		if err := os.MkdirAll(directory, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, "identitas-a4.pdf"), pdf, 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

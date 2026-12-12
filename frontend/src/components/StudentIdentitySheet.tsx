@@ -8,7 +8,7 @@ import { downloadFile, request, type ApiError } from '../lib/api'
 type Identity = {
   name: string; nis: string; nisn: string
   fields: Record<string, string>; revision: number; canEdit: boolean
-  city: string; date: string; principal: string; principalSignature: string
+  city: string; date: string; principal: string; principalSignature: string; principalStampHeightMm?: number
 }
 
 const admissionStatuses = ['Peserta Didik Baru', 'Pindahan']
@@ -200,10 +200,16 @@ export function StudentIdentitySheet({ studentId, token, onClose }: { studentId:
             <div>
               <p>{[data.city, data.date].filter(Boolean).join(', ')}</p>
               <p>Kepala PKBM Tunas Ilmu</p>
-              <div className="flex h-[30mm] w-[43mm] items-center justify-center py-1">
-                {data.principalSignature && <img src={data.principalSignature} alt="Pengesahan Kepala PKBM" className="max-h-full max-w-full object-contain" />}
-              </div>
-              <p className="font-semibold underline">{data.principal}</p>
+              {data.principalSignature && data.principalStampHeightMm ? (
+                <div className="relative mt-[1mm]" style={{ height: `${data.principalStampHeightMm - 2}mm` }}>
+                  <img src={data.principalSignature} alt="Pengesahan Kepala PKBM" className="absolute top-0 left-[4mm] w-auto max-w-none object-contain" style={{ height: `${data.principalStampHeightMm}mm` }} />
+                </div>
+              ) : (
+                <div className="flex h-[30mm] w-[43mm] items-center justify-center py-1">
+                  {data.principalSignature && <img src={data.principalSignature} alt="Pengesahan Kepala PKBM" className="max-h-full max-w-full object-contain" />}
+                </div>
+              )}
+              <p className="relative font-semibold underline">{data.principal}</p>
             </div>
           </div>
         </form>}

@@ -263,7 +263,7 @@ func (s *Server) studentReportIdentity(c *fiber.Ctx) error {
 		"name": student.Nama, "nis": student.NIS, "nisn": student.NISN,
 		"fields": values, "revision": revision, "canEdit": canEdit, "canEditAdmission": canEdit,
 		"city": cfg.City, "date": reportDate(identityDate), "principal": cfg.Principal,
-		"principalSignature": reportIdentitySignature(cfg),
+		"principalSignature": reportIdentitySignature(cfg), "principalStampHeightMm": reportIdentityStampHeight(cfg),
 	})
 }
 

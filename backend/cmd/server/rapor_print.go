@@ -224,7 +224,14 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 	t = reportStyledTemplate(t)
 	if t.Name == "CETAK IDENTITAS" {
 		t.Rows = append([]float64(nil), t.Rows...)
-		t.Rows[30] += 8 * 72 / 25.4
+		const mmToPoints = 72 / 25.4
+		additionalHeight := 8 * mmToPoints
+		if stampHeight := reportIdentityStampHeight(d.Config); stampHeight > 0 {
+			// The signature starts 1 mm into row 29 and the name starts at row 33.
+			spaceBeforeName := reportRowsHeight([]int{29, 30, 31, 32}, t.Rows)
+			additionalHeight = max(additionalHeight, (1+stampHeight-identityStampNameOverlapMM-spaceBeforeName)*mmToPoints)
+		}
+		t.Rows[30] += additionalHeight
 	}
 	p.AddPage()
 	xs := []float64{10}
