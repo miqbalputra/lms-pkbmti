@@ -10,6 +10,36 @@ import (
 	"testing"
 )
 
+func TestReportPrintNames(t *testing.T) {
+	raw := "M. MA'RUF NUR-FAUZAN McDonald"
+	d := ReportDocument{
+		Student: PesertaDidik{Nama: raw},
+		Scope:   ReportScope{Semester: "Genap"},
+		Details: ReportDetails{
+			Promotion: "tinggal",
+			Identity:  map[string]string{"father": "AHMAD FAUZAN", "mother": "siti maryam"},
+		},
+	}
+	const formatted = "M. Ma'ruf Nur-Fauzan McDonald"
+	if got := reportValues(d, "CETAK COVER")["B26"]; got != strings.ToUpper(raw) {
+		t.Errorf("cover name = %q", got)
+	}
+	identity := reportValues(d, "CETAK IDENTITAS")
+	if identity["D4"] != formatted || identity["D18"] != "Ahmad Fauzan" || identity["D19"] != "Siti Maryam" {
+		t.Errorf("unexpected identity names: student %q, father %q, mother %q", identity["D4"], identity["D18"], identity["D19"])
+	}
+	if d.Details.Identity["father"] != "AHMAD FAUZAN" || d.Details.Identity["mother"] != "siti maryam" {
+		t.Error("printing modified the original identity data")
+	}
+	values := reportValues(d, "CETAK RAPOR")
+	if values["F11"] != formatted || !strings.Contains(values["A52"], formatted) {
+		t.Errorf("report name = %q, decision = %q", values["F11"], values["A52"])
+	}
+	if got := reportPrintName("élodie Ahmad Fauzan"); got != "Élodie Ahmad Fauzan" {
+		t.Errorf("mixed input name = %q", got)
+	}
+}
+
 func TestReportTypographyAndContinuation(t *testing.T) {
 	var templates []reportTemplate
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/jung-kurt/gofpdf"
@@ -121,14 +122,42 @@ func reportDate(v string) string {
 	months := []string{"", "Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"}
 	return fmt.Sprintf("%d %s %d", t.Day(), months[int(t.Month())], t.Year())
 }
+func reportPrintName(name string) string {
+	formatPart := func(part string) string {
+		// Preserve intentional mixed case, such as McDonald, and normalize
+		// the first letter of each part of the name.
+		if part == strings.ToUpper(part) {
+			part = strings.ToLower(part)
+		}
+		for i, r := range part {
+			if unicode.IsLetter(r) {
+				return part[:i] + string(unicode.ToTitle(r)) + part[i+len(string(r)):]
+			}
+		}
+		return part
+	}
+	var printed strings.Builder
+	start := 0
+	for i, r := range name {
+		if unicode.IsSpace(r) || r == '.' || unicode.Is(unicode.Pd, r) {
+			printed.WriteString(formatPart(name[start:i]))
+			printed.WriteRune(r)
+			start = i + len(string(r))
+		}
+	}
+	printed.WriteString(formatPart(name[start:]))
+	return printed.String()
+}
+
 func reportValues(d ReportDocument, name string) map[string]string {
 	v := map[string]string{}
+	studentName := reportPrintName(d.Student.Nama)
 	if name == "CETAK RAPOR" {
 		semester := "1 (Satu)"
 		if d.Scope.Semester == "Genap" {
 			semester = "2 (Dua)"
 		}
-		v = map[string]string{"A9": d.Config.Program, "F11": d.Student.Nama, "F12": d.Student.NIS, "F13": d.Student.NISN, "AA11": reportClassName(d.Class.Jenjang), "AA12": d.Config.Phase, "AA13": semester, "AA14": d.Class.TahunAjaran.NamaTahunAjaran, "H47": strconv.Itoa(d.Attendance.Sakit), "H48": strconv.Itoa(d.Attendance.Izin), "H49": strconv.Itoa(d.Attendance.Alpa), "L47": d.Details.Note, "U61": d.Config.City + ", " + reportDate(d.Config.Date), "T68": d.Config.Teacher, "U69": "NIP. " + d.Config.TeacherNIP, "J78": d.Config.Principal, "J79": "NIP. " + d.Config.PrincipalNIP, "A52": "", "C44": "-", "K44": "-"}
+		v = map[string]string{"A9": d.Config.Program, "F11": studentName, "F12": d.Student.NIS, "F13": d.Student.NISN, "AA11": reportClassName(d.Class.Jenjang), "AA12": d.Config.Phase, "AA13": semester, "AA14": d.Class.TahunAjaran.NamaTahunAjaran, "H47": strconv.Itoa(d.Attendance.Sakit), "H48": strconv.Itoa(d.Attendance.Izin), "H49": strconv.Itoa(d.Attendance.Alpa), "L47": d.Details.Note, "U61": d.Config.City + ", " + reportDate(d.Config.Date), "T68": d.Config.Teacher, "U69": "NIP. " + d.Config.TeacherNIP, "J78": d.Config.Principal, "J79": "NIP. " + d.Config.PrincipalNIP, "A52": "", "C44": "-", "K44": "-"}
 		if d.Scope.Semester == "Genap" {
 			decision := "TINGGAL DI KELAS " + reportClassName(d.Class.Jenjang)
 			if d.Details.Promotion == "naik" {
@@ -140,9 +169,9 @@ func reportValues(d ReportDocument, name string) map[string]string {
 				decision = "BELUM LULUS"
 			}
 			if d.Details.Promotion != "" {
-				v["A52"] = "Berdasarkan Laporan Hasil Belajar (Rapor) Kelas " + reportClassName(d.Class.Jenjang) + " Fase " + d.Config.Phase + " Semester 1 (Satu) dan Semester 2 (Dua) Kurikulum Merdeka, maka peserta didik " + d.Student.Nama + " dinyatakan " + decision + "."
+				v["A52"] = "Berdasarkan Laporan Hasil Belajar (Rapor) Kelas " + reportClassName(d.Class.Jenjang) + " Fase " + d.Config.Phase + " Semester 1 (Satu) dan Semester 2 (Dua) Kurikulum Merdeka, maka peserta didik " + studentName + " dinyatakan " + decision + "."
 				if d.Class.Jenjang == 6 && (d.Details.Promotion == "lulus" || d.Details.Promotion == "belum_lulus") {
-					v["A52"] = "Berdasarkan pertimbangan kelulusan peserta didik dan Laporan Hasil belajar (Rapor) Fase A, B, C, serta hasil Ujian Pendidikan Kesetaraan (UPK) PKBM Tunas Ilmu, maka peserta didik " + d.Student.Nama + " dinyatakan " + decision + " dari Program Kesetaraan Paket A PKBM Tunas Ilmu."
+					v["A52"] = "Berdasarkan pertimbangan kelulusan peserta didik dan Laporan Hasil belajar (Rapor) Fase A, B, C, serta hasil Ujian Pendidikan Kesetaraan (UPK) PKBM Tunas Ilmu, maka peserta didik " + studentName + " dinyatakan " + decision + " dari Program Kesetaraan Paket A PKBM Tunas Ilmu."
 				}
 			}
 		}
@@ -178,7 +207,7 @@ func reportValues(d ReportDocument, name string) map[string]string {
 	} else if name == "CETAK COVER" {
 		v = map[string]string{"A6": d.Config.Program, "B26": strings.ToUpper(d.Student.Nama), "B30": d.Student.NIS, "F30": d.Student.NISN}
 	} else {
-		v = map[string]string{"D4": strings.ToUpper(d.Student.Nama), "D5": d.Student.NIS, "D6": d.Student.NISN, "D7": "", "D8": "", "D9": reportIdentityGender(d.Student.JenisKelamin), "D10": "", "D11": "", "D12": "", "D13": "", "D14": reportClassName(d.Class.Jenjang), "D15": "", "D16": "", "D17": "", "D18": "", "D19": "", "D20": "", "D21": "", "D22": "", "D23": "", "D24": ""}
+		v = map[string]string{"D4": studentName, "D5": d.Student.NIS, "D6": d.Student.NISN, "D7": "", "D8": "", "D9": reportIdentityGender(d.Student.JenisKelamin), "D10": "", "D11": "", "D12": "", "D13": "", "D14": reportClassName(d.Class.Jenjang), "D15": "", "D16": "", "D17": "", "D18": "", "D19": "", "D20": "", "D21": "", "D22": "", "D23": "", "D24": ""}
 		if d.Student.TanggalLahir != nil {
 			v["D8"] = reportDate(d.Student.TanggalLahir.Format("2006-01-02"))
 		}
@@ -195,6 +224,8 @@ func reportValues(d ReportDocument, name string) map[string]string {
 				switch key {
 				case "birthDate":
 					value = reportDate(value)
+				case "father", "mother":
+					value = reportPrintName(value)
 				case "admissionClass":
 					if grade, err := strconv.Atoi(value); err == nil && grade >= 1 && grade <= 12 {
 						value = identityClassLabel(grade)
@@ -583,7 +614,7 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.SetFont("Times", "", 8)
 		p.SetTextColor(0, 0, 0)
 		p.SetXY(10, 285)
-		p.CellFormat(165, 4, fmt.Sprintf("%s (%s / %s) | Rapor Semester %s | Kelas %s | Tahun Ajaran %s | PKBM Tunas Ilmu", d.Student.Nama, d.Student.NIS, d.Student.NISN, semester, reportRoman(d.Class.Jenjang), d.Class.TahunAjaran.NamaTahunAjaran), "", 0, "L", false, 0, "")
+		p.CellFormat(165, 4, fmt.Sprintf("%s (%s / %s) | Rapor Semester %s | Kelas %s | Tahun Ajaran %s | PKBM Tunas Ilmu", reportPrintName(d.Student.Nama), d.Student.NIS, d.Student.NISN, semester, reportRoman(d.Class.Jenjang), d.Class.TahunAjaran.NamaTahunAjaran), "", 0, "L", false, 0, "")
 		p.SetXY(175, 285)
 		p.CellFormat(25, 4, fmt.Sprintf("Halaman | %d", page), "", 0, "R", false, 0, "")
 	}
