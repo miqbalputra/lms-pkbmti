@@ -182,6 +182,7 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/leger", s.reportLedger)
 	api.Get("/rapor-sumatif/ai/settings", s.reportAISettings)
 	api.Put("/rapor-sumatif/ai/settings", s.reportAISettings)
+	api.Post("/rapor-sumatif/ai/test", limiter.New(limiter.Config{Max: 5, Expiration: time.Minute, KeyGenerator: func(c *fiber.Ctx) string { return fmt.Sprint(c.Locals("userID")) }}), s.reportAITestConnection)
 	api.Post("/rapor-sumatif/ai/suggest", limiter.New(limiter.Config{Max: 60, Expiration: time.Minute, KeyGenerator: func(c *fiber.Ctx) string { return fmt.Sprint(c.Locals("userID")) }}), s.reportAISuggest)
 	api.Post("/rapor-sumatif/import/preview", s.reportImportPreview)
 	api.Post("/rapor-sumatif/import/:id/confirm", s.reportImportConfirm)

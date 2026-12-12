@@ -130,6 +130,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const previewRef = useRef('')
   const [ai, setAI] = useState({ provider: '', model: '', endpoint: '', geminiConfigured: false, openaiConfigured: false, compatibleConfigured: false })
   const [aiKey, setAIKey] = useState('')
+  const [aiConnectionStatus, setAIConnectionStatus] = useState<{ kind: 'checking' | 'success' | 'error'; message: string } | null>(null)
   const [aiSettingsStatus, setAISettingsStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [aiSettingsRetry, setAISettingsRetry] = useState(0)
   const previousReportTab = useRef(nilaiOnly ? 'nilai' : 'rapor')
@@ -496,7 +497,19 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   }
   function markAIEdited() {
     ++aiEdit.current
+    setAIConnectionStatus(null)
     setEditVersion(value => value + 1); setAIDirty(true); setSaveError('')
+  }
+  async function checkAIConnection() {
+    setAIConnectionStatus({ kind: 'checking', message: 'Menguji koneksi AI…' })
+    try {
+      const result = await request('/rapor-sumatif/ai/test', token, 'POST', {
+        provider: ai.provider, model: ai.model, endpoint: ai.endpoint, apiKey: aiKey,
+      })
+      setAIConnectionStatus({ kind: 'success', message: result.message || 'Koneksi AI berhasil.' })
+    } catch (e) {
+      setAIConnectionStatus({ kind: 'error', message: e instanceof Error ? e.message : 'Koneksi AI gagal.' })
+    }
   }
   function updateScores(values: ReportGridScore[]) {
     if (!grid) return
@@ -761,19 +774,24 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           {aiSettingsStatus === 'loading' && <p role="status">Memuat pengaturan AI…</p>}
           {aiSettingsStatus === 'error' && <p role="alert">Pengaturan AI gagal dimuat. <Button size="sm" variant="outline" onClick={() => { setAISettingsStatus('loading'); setAISettingsRetry(value => value + 1) }}>Muat ulang pengaturan AI</Button></p>}
           <Label htmlFor="report-ai-provider">Penyedia</Label>
-          <Select id="report-ai-provider" value={ai.provider} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, provider: e.target.value }); setAIKey(''); markAIEdited() }}>
+          <Select id="report-ai-provider" value={ai.provider} disabled={busy || aiConnectionStatus?.kind === 'checking' || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, provider: e.target.value }); setAIKey(''); markAIEdited() }}>
             <option value="">Nonaktif</option><option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="compatible">OpenAI-compatible</option>
           </Select>
           {ai.provider && <><Label htmlFor="report-ai-model">ID model</Label>
-            <Input id="report-ai-model" value={ai.model} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, model: e.target.value }); markAIEdited() }} placeholder="ID dari penyedia AI" /></>}
+            <Input id="report-ai-model" value={ai.model} disabled={busy || aiConnectionStatus?.kind === 'checking' || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, model: e.target.value }); markAIEdited() }} placeholder="ID dari penyedia AI" /></>}
           {ai.provider === 'compatible' && <>
             <Label htmlFor="report-ai-endpoint">URL endpoint AI</Label>
-            <Input id="report-ai-endpoint" type="url" value={ai.endpoint} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, endpoint: e.target.value }); markAIEdited() }} placeholder="https://api.penyedia.com/v1" />
+            <Input id="report-ai-endpoint" type="url" value={ai.endpoint} disabled={busy || aiConnectionStatus?.kind === 'checking' || aiSettingsStatus !== 'ready'} onChange={e => { setAI({ ...ai, endpoint: e.target.value }); markAIEdited() }} placeholder="https://api.penyedia.com/v1" />
             <Label htmlFor="report-ai-key">API key</Label>
-            <Input id="report-ai-key" type="password" autoComplete="new-password" value={aiKey} disabled={busy || aiSettingsStatus !== 'ready'} onChange={e => { setAIKey(e.target.value); markAIEdited() }} placeholder={ai.compatibleConfigured ? 'Kosongkan untuk memakai key tersimpan' : 'Masukkan API key penyedia'} />
+            <Input id="report-ai-key" type="password" autoComplete="new-password" value={aiKey} disabled={busy || aiConnectionStatus?.kind === 'checking' || aiSettingsStatus !== 'ready'} onChange={e => { setAIKey(e.target.value); markAIEdited() }} placeholder={ai.compatibleConfigured ? 'Kosongkan untuk memakai key tersimpan' : 'Masukkan API key penyedia'} />
           </>}
           {(ai.provider === 'gemini' || ai.provider === 'openai') && <p className="text-sm text-muted-foreground">API key server {ai.provider === 'gemini' ? ai.geminiConfigured ? 'tersedia' : 'belum tersedia' : ai.openaiConfigured ? 'tersedia' : 'belum tersedia'}.</p>}
-          <Button disabled={busy || aiSettingsStatus !== 'ready' || !aiDirty} onClick={() => void saveCurrent(false, 'ai').catch(() => {})}>Simpan pengaturan AI</Button>
+          <p className="text-xs text-muted-foreground">Cek koneksi mengirim permintaan singkat ke model dan dapat memakai sedikit kuota.</p>
+          {aiConnectionStatus && <p role={aiConnectionStatus.kind === 'error' ? 'alert' : 'status'} aria-live="polite" className={`text-sm ${aiConnectionStatus.kind === 'success' ? 'text-green-700' : aiConnectionStatus.kind === 'error' ? 'text-red-700' : 'text-muted-foreground'}`}>{aiConnectionStatus.message}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" disabled={busy || aiConnectionStatus?.kind === 'checking' || aiSettingsStatus !== 'ready' || !ai.provider || !ai.model || !!aiValidation} onClick={() => void checkAIConnection()}>{aiConnectionStatus?.kind === 'checking' ? 'Menguji koneksi…' : 'Cek koneksi AI'}</Button>
+            <Button disabled={busy || aiConnectionStatus?.kind === 'checking' || aiSettingsStatus !== 'ready' || !aiDirty} onClick={() => void saveCurrent(false, 'ai').catch(() => {})}>Simpan pengaturan AI</Button>
+          </div>
         </Card>}
     {gradeScalesOpen && <ReportGradeScalesPanel key={qs} token={token} year={year} semester={semester} kelasId={kelasId}
       busy={busy} disabled={isArchived} dirty={dirty} setDirty={value => { setDirty(value); setSaveError('') }} actionsRef={gradeScalesActions}
