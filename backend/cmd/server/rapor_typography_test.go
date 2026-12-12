@@ -80,7 +80,7 @@ func TestReportDescriptionAlignmentByLineCount(t *testing.T) {
 			if err := p.Output(&out); err != nil {
 				t.Fatal(err)
 			}
-			if wordSpacing.Match(out.Bytes()) != (tc.lines > 3) {
+			if wordSpacing.Match(out.Bytes()) != (tc.lines > 1) {
 				t.Fatal("PDF applied unexpected word spacing")
 			}
 			position := textPosition.FindSubmatch(out.Bytes())

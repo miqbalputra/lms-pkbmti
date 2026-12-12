@@ -545,7 +545,7 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		if wrap {
 			// Pass the original paragraph: inserting hard newlines after each
 			// measured line would prevent MultiCell from justifying it.
-			if cell.role == "description" && style.Alignment.Horizontal == "justify" && len(lines) > 3 {
+			if cell.role == "description" && style.Alignment.Horizontal == "justify" && len(lines) > 1 {
 				align = "J"
 			}
 			p.MultiCell(w-2*padding, lineHeight, text, "", align, false)
