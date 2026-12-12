@@ -157,6 +157,7 @@ func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
 	api.Get("/rapor-sumatif/period", s.reportPeriod)
 	api.Put("/rapor-sumatif/config", s.reportSaveConfig)
+	api.Put("/rapor-sumatif/subject-order", s.reportSaveSubjectOrder)
 	api.Get("/rapor-sumatif/grade-scales", s.reportReadGradeScales)
 	api.Put("/rapor-sumatif/grade-scales", s.reportSaveGradeScales)
 	api.Get("/rapor-sumatif/attendance", s.reportAttendanceGrid)
@@ -538,6 +539,69 @@ func (s *Server) reportSaveConfig(c *fiber.Ctx) error {
 	s.reportAudit(c, "config", p.ID)
 	return c.JSON(p)
 }
+
+func (s *Server) reportSaveSubjectOrder(c *fiber.Ctx) error {
+	if c.Locals("role") != "admin" {
+		return fiber.ErrForbidden
+	}
+	k, p, err := s.reportScope(c, true)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Revision int `json:"revision"`
+		Subjects []struct {
+			MapelID string `json:"mapelId"`
+			Group   string `json:"group"`
+		} `json:"subjects"`
+	}
+	if c.BodyParser(&in) != nil || len(in.Subjects) == 0 {
+		return fiber.NewError(400, "Daftar mapel tidak valid")
+	}
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := reportLock(tx, &p, in.Revision); err != nil {
+			return err
+		}
+		current, err := s.reportConfig(tx, k, p)
+		if err != nil {
+			return err
+		}
+		remaining := make(map[string]ReportSubjectConfig, len(current.Subjects))
+		for _, subject := range current.Subjects {
+			remaining[subject.MapelID] = subject
+		}
+		if len(in.Subjects) != len(remaining) {
+			return fiber.NewError(400, "Daftar mapel tidak lengkap")
+		}
+		subjects := make([]ReportSubjectConfig, 0, len(in.Subjects))
+		for _, requested := range in.Subjects {
+			subject, ok := remaining[requested.MapelID]
+			if !ok || (requested.Group != "umum" && requested.Group != "pemberdayaan") {
+				return fiber.NewError(400, "Daftar mapel tidak valid")
+			}
+			delete(remaining, requested.MapelID)
+			subject.Group = requested.Group
+			subjects = append(subjects, subject)
+		}
+		var stored map[string]json.RawMessage
+		if p.Config != "" {
+			if err := json.Unmarshal([]byte(p.Config), &stored); err != nil {
+				return err
+			}
+		}
+		if stored == nil {
+			stored = make(map[string]json.RawMessage)
+		}
+		stored["subjects"] = json.RawMessage(reportJSON(subjects))
+		return tx.Model(&p).Update("config", reportJSON(stored)).Error
+	})
+	if err != nil {
+		return err
+	}
+	s.reportAudit(c, "subject_order", p.ID)
+	return c.JSON(p)
+}
+
 func (s *Server) reportAudit(c *fiber.Ctx, action, id string) {
 	uid, _ := c.Locals("userID").(string)
 	s.audit(&uid, action, "rapor_sumatif", id)
@@ -1172,7 +1236,11 @@ func (s *Server) reportParentPrint(c *fiber.Ctx) error {
 	if err := json.Unmarshal([]byte(rec.Snapshot), &d); err != nil {
 		return err
 	}
-	return reportSendPDF(c, []ReportDocument{d}, "rapor", "")
+	var period ReportPeriod
+	if err := s.db.Select("config").Limit(1).Find(&period, "id = ?", rec.PeriodID).Error; err != nil {
+		return err
+	}
+	return reportSendPDF(c, []ReportDocument{d}, "rapor", "", period.savedSubjectOrder())
 }
 
 func reportRoman(n int) string {

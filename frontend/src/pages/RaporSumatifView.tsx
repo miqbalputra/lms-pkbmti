@@ -276,6 +276,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const settingsLocked = periodConfigLocked || records.some(r => ['final', 'published'].includes(r.status))
   const hasChanges = dirty || aiDirty
   const inputsBusy = busy && saving !== 'automatic'
+  const settingsDisabled = readOnly || !canManage || inputsBusy || isArchived
   const leave = useUnsavedChanges({ dirty: hasChanges, busy, save: saveCurrent, discard: discardCurrent })
   const gradeCPOpen = tab === 'cp'
   const hasGradeCPTab = !readOnly && (gradeCPOpen || isAdmin || cpAssignmentError || !!cpAssignments?.isAdmin || !!cpAssignments?.grades.length || !!cpAssignments?.pokjars?.length || !!cpAssignments?.rombels?.length)
@@ -307,12 +308,12 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     ? 'Nilai harus berupa angka 0–100.'
     : tab === 'rapor' && !validActivityNames(details.extras.map(extra => extra.name))
       ? 'Isi nama ekstrakurikuler. Setiap nama harus berbeda.'
-      : tab === 'pengaturan' && config && (!config.subjects.every(subject => subject.name.trim()) || !validActivityNames(config.extraActivities || []))
+      : tab === 'pengaturan' && !settingsLocked && config && (!config.subjects.every(subject => subject.name.trim()) || !validActivityNames(config.extraActivities || []))
         ? 'Lengkapi nama mapel dan kegiatan. Nama kegiatan harus berbeda.' : ''
   const canSaveForm = dirty && !formValidation && (
     scoresOpen && canWrite && !gridLoading && !gridError && !gridConflicts.length && cps.length > 0 ||
     tab === 'rapor' && canManage && !!doc && !locked(studentId) ||
-    tab === 'pengaturan' && canManage && !!config && !settingsLocked
+    tab === 'pengaturan' && canManage && !!config && (!settingsLocked || isAdmin)
   )
   const aiValidation = aiDirty && (ai.model.length > 100 || /[\s?#\\]/.test(ai.model) || ai.provider !== 'compatible' && ai.model.includes('/'))
     ? 'ID model AI tidak valid.' : ''
@@ -555,7 +556,12 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     await loadDocument(version).catch(() => undefined)
   }
   async function saveConfig(version: number) {
-    const next: Period = await request('/rapor-sumatif/config?' + qs, token, 'PUT', { revision: period.revision, config })
+    const next: Period = settingsLocked
+      ? await request('/rapor-sumatif/subject-order?' + qs, token, 'PUT', {
+          revision: period.revision,
+          subjects: config?.subjects.map(({ mapelId, group }) => ({ mapelId, group })),
+        })
+      : await request('/rapor-sumatif/config?' + qs, token, 'PUT', { revision: period.revision, config })
     setPeriod(next); invalidateReport()
     if (formEdit.current !== version) return
     setDirty(false)
@@ -1248,34 +1254,40 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       </>}
       {tab === 'leger' && <Card className="space-y-3 overflow-auto p-4"><div className="flex gap-2"><Button disabled={busy} onClick={() => void run(async () => setLedger(await request('/rapor-sumatif/leger?' + qs, token)))}>Muat leger</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('xlsx'))}>Unduh Excel</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('pdf'))}>Unduh PDF</Button></div><table className="w-full text-sm"><thead><tr><th>Nama</th>{config.subjects.map(m => <th key={m.mapelId} className="p-2">{m.name}</th>)}<th>Jumlah</th><th>Peringkat</th></tr></thead><tbody>{ledger.map(row => <tr key={row.student.id} className="border-t"><td className="p-2">{row.student.nama}</td>{row.subjects.map(m => <td key={m.mapelId} className="p-2 text-center">{m.score ?? '—'}</td>)}<td>{row.total ?? '—'}</td><td>{row.rank ?? '—'}</td></tr>)}</tbody></table></Card>}
       {tab === 'pengaturan' && <>
-        <Card id="report-config" tabIndex={-1} className="space-y-4 p-4"><h3 className="font-bold">Identitas dan cetak rapor</h3><p className="text-sm text-muted-foreground">Lembar rapor semester 1 ditandatangani orang tua/wali dan wali kelas. Semester 2 ditambah tanda tangan Kepala PKBM tersendiri di bagian paling akhir tengah, di bawah orang tua/wali dan wali kelas.</p>{settingsLocked && <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pengaturan kelas dikunci</strong><p>Sudah ada rapor final / terbit pada periode ini. Pengaturan digunakan bersama oleh satu kelas. Untuk koreksi, wali kelas atau admin perlu membuka revisi rapor final / terbit yang terkait, disertai alasan.</p><Button variant="outline" disabled={busy} onClick={() => leave(() => { setStudentId(records.find(r => ['final', 'published'].includes(r.status))?.studentId || ''); setTab('rapor') })}>Lihat rapor yang terkunci</Button></div>}<p className="text-sm text-muted-foreground">Kolom bertanda Wajib harus lengkap sebelum finalisasi. Draf pengaturan dapat disimpan bertahap.</p><fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || settingsLocked} className="grid gap-3 sm:grid-cols-2">{[['program', 'Program'], ['phase', 'Fase'], ['city', 'Tempat penetapan'], ['date', 'Tanggal rapor'], ['teacher', 'Nama wali kelas'], ['teacherNip', 'NIP wali kelas'], ['principal', 'Nama kepala PKBM'], ['principalNip', 'NIP kepala PKBM']].map(([key, label]) => { const mandatory = key === 'date' || key === 'teacher' || key === 'principal' && semester === 'Genap'; return <div key={key}><Label htmlFor={'report-config-' + key}>{label} {mandatory ? <span className="text-xs font-semibold text-primary">Wajib</span> : key.endsWith('Nip') ? <span className="text-xs text-muted-foreground">Opsional</span> : null}</Label><Input id={'report-config-' + key} className={mandatory ? requiredClass : undefined} required={mandatory} aria-required={mandatory} aria-label={label} type={key === 'date' ? 'date' : 'text'} value={String(config[key as keyof Config] || '')} onChange={e => { setConfig({ ...config, [key]: e.target.value }); markEdited() }} /></div> })}
+        <Card id="report-config" tabIndex={-1} className="space-y-4 p-4"><h3 className="font-bold">Identitas dan cetak rapor</h3><p className="text-sm text-muted-foreground">Lembar rapor semester 1 ditandatangani orang tua/wali dan wali kelas. Semester 2 ditambah tanda tangan Kepala PKBM tersendiri di bagian paling akhir tengah, di bawah orang tua/wali dan wali kelas.</p>{settingsLocked && <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pengaturan kelas dikunci</strong><p>Identitas dan pengaturan ekstrakurikuler dikunci karena sudah ada rapor final atau terbit. Wali kelas atau admin dapat membuka revisi rapor yang terkait untuk mengoreksi data tersebut.</p><Button variant="outline" disabled={busy} onClick={() => leave(() => { setStudentId(records.find(r => ['final', 'published'].includes(r.status))?.studentId || ''); setTab('rapor') })}>Lihat rapor yang terkunci</Button></div>}<p className="text-sm text-muted-foreground">Kolom bertanda Wajib harus lengkap sebelum finalisasi. Draf pengaturan dapat disimpan bertahap.</p><fieldset disabled={settingsDisabled || settingsLocked} className="grid gap-3 sm:grid-cols-2">{[['program', 'Program'], ['phase', 'Fase'], ['city', 'Tempat penetapan'], ['date', 'Tanggal rapor'], ['teacher', 'Nama wali kelas'], ['teacherNip', 'NIP wali kelas'], ['principal', 'Nama kepala PKBM'], ['principalNip', 'NIP kepala PKBM']].map(([key, label]) => { const mandatory = key === 'date' || key === 'teacher' || key === 'principal' && semester === 'Genap'; return <div key={key}><Label htmlFor={'report-config-' + key}>{label} {mandatory ? <span className="text-xs font-semibold text-primary">Wajib</span> : key.endsWith('Nip') ? <span className="text-xs text-muted-foreground">Opsional</span> : null}</Label><Input id={'report-config-' + key} className={mandatory ? requiredClass : undefined} required={mandatory} aria-required={mandatory} aria-label={label} type={key === 'date' ? 'date' : 'text'} value={String(config[key as keyof Config] || '')} onChange={e => { setConfig({ ...config, [key]: e.target.value }); markEdited() }} /></div> })}
           <div><Label>Tanda tangan kepala PKBM (semester 2, opsional, PNG)</Label><Input aria-label="Gambar tanda tangan kepala PKBM" type="file" accept="image/png" onChange={e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 300000) { toast.error('Gambar maksimal 300 KB'); return }; const reader = new FileReader(); const targetScope = qs; reader.onload = () => { if (scopeRef.current !== targetScope || activeTabRef.current !== 'pengaturan') return; setConfig(current => current ? { ...current, principalSignature: String(reader.result) } : current); markEdited() }; reader.readAsDataURL(file) }} />{config.principalSignature && <Button variant="ghost" onClick={() => { setConfig({ ...config, principalSignature: '' }); markEdited() }}>Hapus gambar tanda tangan</Button>}</div>
-          <section className="space-y-2 sm:col-span-2" aria-labelledby="report-subject-order">
+          </fieldset>
+          <fieldset disabled={settingsDisabled} className="space-y-2" aria-labelledby="report-subject-order">
             <h4 id="report-subject-order" className="font-semibold">Urutan dan kelompok mata pelajaran</h4>
-            {!isAdmin && <p className="text-sm text-muted-foreground">Hanya admin yang dapat mengubah urutan dan kelompok mata pelajaran pada PDF rapor.</p>}
+            <p className="text-sm text-muted-foreground">{isAdmin
+              ? 'Urutan dan kelompok yang disimpan di sini dipakai saat PDF dibuat, termasuk untuk rapor yang sudah final atau terbit.'
+              : 'Hanya admin yang dapat mengubah urutan dan kelompok mata pelajaran pada PDF rapor.'}</p>
             {config.subjects.map((m, i) => <div key={m.mapelId} className="flex flex-wrap gap-2">
-              <Input className="min-w-56 flex-1" aria-label="Nama cetak mapel" value={m.name} onChange={e => {
+              <Input className="min-w-56 flex-1" aria-label="Nama cetak mapel" value={m.name} disabled={settingsLocked} onChange={e => {
                 setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, name: e.target.value } : v) }); markEdited()
               }} />
               <Select className="w-48" aria-label={'Kelompok ' + m.name} value={m.group} disabled={!isAdmin} onChange={e => {
-                setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, group: e.target.value } : v) }); markEdited()
+                const subjects = config.subjects.map((v, j) => i === j ? { ...v, group: e.target.value } : v)
+                setConfig({ ...config, subjects: [...subjects.filter(v => v.group !== 'pemberdayaan'), ...subjects.filter(v => v.group === 'pemberdayaan')] }); markEdited()
               }}>
                 <option value="umum">Mapel umum</option><option value="pemberdayaan">Pemberdayaan / keterampilan</option>
               </Select>
-              {isAdmin && <Button variant="outline" aria-label={'Naikkan ' + m.name} disabled={i === 0} onClick={() => {
+              {isAdmin && <Button variant="outline" aria-label={'Naikkan ' + m.name} disabled={config.subjects[i - 1]?.group !== m.group} onClick={() => {
                 const subjects = [...config.subjects]
                 subjects.splice(i - 1, 2, subjects[i], subjects[i - 1])
                 setConfig({ ...config, subjects }); markEdited()
               }}>Naik</Button>}
             </div>)}
-          </section>
+          </fieldset>
+          <fieldset disabled={settingsDisabled || settingsLocked}>
           <section className="space-y-3 rounded-xl border p-4 sm:col-span-2" aria-label="Pengaturan ekstrakurikuler kelas">
             <h4 className="font-semibold">Ekstrakurikuler kelas ini</h4><p className="text-sm text-muted-foreground">Berlaku hanya untuk kelas, tahun ajaran, dan semester yang dipilih. Keterangan diisi per siswa pada Pemeriksaan &amp; cetak.</p>
             <label className="flex items-center gap-2"><input type="checkbox" checked={config.extrasEnabled !== false} onChange={e => { setConfig({ ...config, extrasEnabled: e.target.checked }); markEdited() }} />Kelas ini memiliki ekstrakurikuler</label>
             {config.extrasEnabled !== false && <><p className="text-sm">Daftar kegiatan menjadi pilihan saat mengisi rapor siswa. Jika daftar kosong, nama kegiatan dapat ditulis langsung per siswa.</p>{(config.extraActivities || []).map((name, i) => <div key={i} className="flex gap-2"><Input aria-label={'Kegiatan kelas ' + (i + 1)} maxLength={100} placeholder="Contoh: Pramuka, Seni Tari, Futsal" value={name} onChange={e => { setConfig({ ...config, extraActivities: config.extraActivities!.map((v, j) => i === j ? e.target.value : v) }); markEdited() }} /><Button variant="ghost" aria-label={'Hapus kegiatan kelas ' + (i + 1)} onClick={() => { setConfig({ ...config, extraActivities: config.extraActivities!.filter((_, j) => i !== j) }); markEdited() }}>Hapus</Button></div>)}<Button variant="outline" disabled={(config.extraActivities?.length || 0) >= 20} onClick={() => { setConfig({ ...config, extraActivities: [...(config.extraActivities || []), ''] }); markEdited() }}>Tambah kegiatan kelas</Button></>}
           </section>
-          <Button disabled={busy || !dirty} onClick={() => void saveCurrent(false, 'form').catch(() => {})}>Simpan pengaturan</Button>
-        </fieldset></Card>
+          </fieldset>
+          <Button disabled={settingsDisabled || busy || !canSaveForm} onClick={() => void saveCurrent(false, 'form').catch(() => {})}>Simpan pengaturan</Button>
+        </Card>
       </>}
       {tab === 'impor' && isAdmin && <Card className="space-y-4 p-4"><h3 className="font-bold">Impor workbook semester lalu</h3><p className="text-sm">Pilih kelas dan semester tujuan di atas. Data baru disimpan setelah pencocokan dan konfirmasi. Data yang sudah ada tidak ditimpa.</p><Input aria-label="Workbook rapor" type="file" accept=".xlsm,.xlsx" disabled={busy} onChange={e => void run(() => upload(e.target.files?.[0]))} />
         {importData && <><p className="text-sm">Sumber: {importData.preview.source?.year || 'tahun tidak dicantumkan'} · Semester {importData.preview.source?.semester || '—'} · Kelas {importData.preview.source?.class || '—'}</p><p>{importData.preview.students.length} siswa · {importData.preview.subjects.length} sheet mapel</p>{importData.preview.issues.map((v, i) => <p className="text-red-700" key={i}>{v}</p>)}<div className="space-y-2">{importData.preview.students.map(s => <div key={s.row} className="grid gap-2 sm:grid-cols-2"><span>{s.name} · NIS {s.nis} · NISN {s.nisn}</span><Select value={importStudents[s.row] || ''} onChange={e => setImportStudents({ ...importStudents, [s.row]: e.target.value })}><option value="">Cocokkan siswa...</option><option value="skip">Lewati siswa ini</option>{importData.students.map(pd => <option key={pd.id} value={pd.id}>{pd.nama} · {pd.nis}</option>)}</Select></div>)}</div><div className="space-y-2">{importData.preview.subjects.map(s => <div key={s.sheet}><Label>{s.sheet} · {s.labels.length} CP</Label><Select value={importSubjects[s.sheet] || ''} onChange={e => setImportSubjects({ ...importSubjects, [s.sheet]: e.target.value })}><option value="">Cocokkan mapel...</option><option value="skip">Lewati sheet ini</option>{importData.subjects.map(mp => <option key={mp.mapelId} value={mp.mapelId}>{mp.name}</option>)}</Select>{s.issues.map((v, i) => <p key={i} className="text-sm text-red-700">{v}</p>)}</div>)}</div><Button disabled={busy || dirty} onClick={() => void run(async () => { await request('/rapor-sumatif/import/' + importData.id + '/confirm?' + qs, token, 'POST', { revision: period.revision, students: importStudents, subjects: importSubjects }); setImportData(null); await refreshPeriod(); toast.success('Data historis berhasil diimpor') })}>Konfirmasi dan simpan impor</Button></>}

@@ -199,7 +199,7 @@ func reportFixture(t *testing.T) (*Server, *fiber.App, string, Kelas, []PesertaD
 	return s, app, token, k, students, mp
 }
 func TestReportSubjectOrderAdminOnly(t *testing.T) {
-	s, app, admin, k, _, _ := reportFixture(t)
+	s, app, admin, k, students, _ := reportFixture(t)
 	second := MataPelajaran{NamaMapel: "Matematika", KodeMapel: "MTK-URUT", IsActive: true}
 	wali := User{Username: "wali-urutan-rapor", Role: "guru", TutorID: k.WaliKelasID, IsActive: true}
 	if err := s.db.Create(&second).Error; err != nil {
@@ -218,7 +218,12 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	qs := "?kelasId=" + k.ID + "&semester=Ganjil"
 	call := func(method, path, token string, body any, want int) []byte {
 		t.Helper()
-		res, err := makeRequest(app, method, "/api/rapor-sumatif/"+path+qs, token, body, "")
+		endpoint, extra, _ := strings.Cut(path, "&")
+		url := "/api/rapor-sumatif/" + endpoint + qs
+		if extra != "" {
+			url += "&" + extra
+		}
+		res, err := makeRequest(app, method, url, token, body, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -269,9 +274,104 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	wantFirst := config.Subjects[1].MapelID
 	config.Subjects = []ReportSubjectConfig{config.Subjects[1], config.Subjects[0]}
 	write(admin, period.Revision, config, 200)
-	_, config = read(waliToken)
+	period, config = read(waliToken)
 	if config.Subjects[0].MapelID != wantFirst {
 		t.Fatalf("admin order was not used: %+v", config.Subjects)
+	}
+
+	score := 88.0
+	oldRows := []ReportSubject{
+		{ReportSubjectConfig: config.Subjects[0], Number: 1, Score: &score, Strength: "Deskripsi lama"},
+		{ReportSubjectConfig: config.Subjects[1], Number: 2},
+		{ReportSubjectConfig: ReportSubjectConfig{MapelID: "legacy", Name: "Mapel historis", Group: "umum"}, Number: 3},
+	}
+	document := reportJSON(ReportDocument{Student: students[0], Config: config, Subjects: oldRows})
+	record := ReportRecord{PeriodID: period.ID, StudentID: students[0].ID, Status: "final", Version: 1, Snapshot: document}
+	if err := s.db.Create(&record).Error; err != nil {
+		t.Fatal(err)
+	}
+	revision := ReportRevision{RecordID: record.ID, Version: record.Version, Snapshot: document}
+	if err := s.db.Create(&revision).Error; err != nil {
+		t.Fatal(err)
+	}
+	parent := OrangTua{NamaBapak: "Ayah"}
+	if err := s.db.Create(&parent).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Model(&students[1]).Update("orang_tua_id", parent.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	parentUser := User{Username: "orang-tua-urutan-rapor", Role: "orang_tua", OrangTuaID: &parent.ID, IsActive: true}
+	if err := s.db.Create(&parentUser).Error; err != nil {
+		t.Fatal(err)
+	}
+	parentToken, err := s.token(parentUser, s.cfg.AccessSecret, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := ReportRecord{PeriodID: period.ID, StudentID: students[1].ID, Status: "published", Version: 1,
+		Snapshot: reportJSON(ReportDocument{Student: students[1], Config: config, Subjects: oldRows})}
+	if err := s.db.Create(&published).Error; err != nil {
+		t.Fatal(err)
+	}
+	subjects := []fiber.Map{
+		{"mapelId": oldRows[1].MapelID, "group": "umum", "name": "Nama ini tidak boleh tersimpan"},
+		{"mapelId": oldRows[0].MapelID, "group": "pemberdayaan"},
+	}
+	lockedInput := fiber.Map{"revision": period.Revision, "subjects": subjects, "config": fiber.Map{"city": "Kota lain"}}
+	printPath := "print&studentId=" + record.StudentID
+	pageStream := regexp.MustCompile(`(?s)/Contents \d+ 0 R>>\nendobj\n\d+ 0 obj\n[^\n]+\nstream\n(.*?)\nendstream`)
+	pages := func(pdf []byte) []byte {
+		t.Helper()
+		var contents []byte
+		for _, match := range pageStream.FindAllSubmatch(pdf, -1) {
+			contents = append(contents, match[1]...)
+		}
+		if len(contents) == 0 {
+			t.Fatal("no pages in report PDF")
+		}
+		return contents
+	}
+	oldPDF := pages(call("GET", printPath, admin, nil, 200))
+	oldClassPDF := pages(call("GET", "print", admin, nil, 200))
+	write(admin, period.Revision, config, 409)
+	call("PUT", "subject-order", waliToken, lockedInput, 403)
+	call("PUT", "subject-order", admin, fiber.Map{"revision": period.Revision, "subjects": []fiber.Map{subjects[0], subjects[0]}}, 400)
+	call("PUT", "subject-order", admin, lockedInput, 200)
+	call("PUT", "subject-order", admin, lockedInput, 409)
+	newPDF := pages(call("GET", printPath, admin, nil, 200))
+	versionPDF := pages(call("GET", printPath+"&version=1", admin, nil, 200))
+	if bytes.Equal(oldPDF, newPDF) || bytes.Equal(oldClassPDF, pages(call("GET", "print", admin, nil, 200))) {
+		t.Fatal("single-student or class PDF did not reflect the updated settings")
+	}
+	if !bytes.Equal(newPDF, versionPDF) {
+		t.Fatal("printing a historic version did not use the updated settings")
+	}
+	res, err := makeRequest(app, "GET", "/api/orang-tua/anak/"+published.StudentID+"/rapor-terbit/"+published.ID+"/print", parentToken, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	parentPDF, err := io.ReadAll(res.Body)
+	if err != nil || res.StatusCode != 200 || !bytes.Equal(pages(parentPDF), pages(call("GET", "print&studentId="+published.StudentID, admin, nil, 200))) {
+		t.Fatalf("parent and admin PDFs should match, status %d: %v", res.StatusCode, err)
+	}
+	_, config = read(admin)
+	if config.City != "Kota yang diisi wali kelas" || config.Subjects[0].MapelID != oldRows[1].MapelID || config.Subjects[0].Name != oldRows[1].Name || config.Subjects[1].Group != "pemberdayaan" {
+		t.Fatalf("unexpected locked configuration: %+v", config)
+	}
+	rows := reportSubjectsForPDF(oldRows, config.Subjects)
+	if len(rows) != 3 || rows[0].MapelID != oldRows[1].MapelID || rows[0].Number != 1 || rows[1].MapelID != "legacy" || rows[1].Number != 2 || rows[2].MapelID != oldRows[0].MapelID || rows[2].Number != 3 || rows[2].Group != "pemberdayaan" || rows[2].Score != &score || rows[2].Strength != "Deskripsi lama" {
+		t.Fatalf("unexpected printed subject rows: %+v", rows)
+	}
+	if err := s.db.First(&record, "id = ?", record.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.First(&revision, "id = ?", revision.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if record.Status != "final" || record.Version != 1 || record.Snapshot != document || revision.Snapshot != document || oldRows[0].Group != "umum" || oldRows[0].Number != 1 {
+		t.Fatal("updating subject order changed the frozen report")
 	}
 }
 
@@ -646,7 +746,7 @@ func TestReportPDFLayout(t *testing.T) {
 		d.Subjects = append(d.Subjects, ReportSubject{ReportSubjectConfig: ReportSubjectConfig{MapelID: fmt.Sprint(i), Name: name, Group: group}, Score: &v, Strength: "Ananda menunjukkan penguasaan yang sangat baik dalam hal membaca dan memahami materi.", Growth: "Perlu bimbingan dan pendampingan lebih lanjut dalam hal menerapkan materi secara mandiri.", Complete: true})
 	}
 	app := fiber.New()
-	app.Get("/pdf", func(c *fiber.Ctx) error { return reportSendPDF(c, []ReportDocument{d}, "lengkap", "2026-06-01") })
+	app.Get("/pdf", func(c *fiber.Ctx) error { return reportSendPDF(c, []ReportDocument{d}, "lengkap", "2026-06-01", nil) })
 	res, err := app.Test(httptest.NewRequest("GET", "/pdf", nil), -1)
 	if err != nil {
 		t.Fatal(err)

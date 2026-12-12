@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -619,7 +620,54 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.CellFormat(25, 4, fmt.Sprintf("Halaman | %d", page), "", 0, "R", false, 0, "")
 	}
 }
-func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate string) error {
+func (p ReportPeriod) savedSubjectOrder() []ReportSubjectConfig {
+	var cfg ReportConfig
+	reportDecode(p.Config, &cfg)
+	return cfg.Subjects
+}
+
+func reportSubjectsForPDF(subjects []ReportSubject, order []ReportSubjectConfig) []ReportSubject {
+	if len(order) == 0 {
+		return subjects
+	}
+	ranks := make(map[string]int, len(order))
+	for i, subject := range order {
+		if subject.MapelID != "" {
+			ranks[subject.MapelID] = i + 1
+		}
+	}
+	rows := append([]ReportSubject(nil), subjects...)
+	matched := false
+	for i, row := range rows {
+		if rank := ranks[row.MapelID]; rank > 0 {
+			matched = true
+			if group := order[rank-1].Group; group == "umum" || group == "pemberdayaan" {
+				rows[i].Group = group
+			}
+		}
+	}
+	if !matched {
+		return subjects
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		iEmpower, jEmpower := rows[i].Group == "pemberdayaan", rows[j].Group == "pemberdayaan"
+		if iEmpower != jEmpower {
+			return !iEmpower
+		}
+		iRank, jRank := ranks[rows[i].MapelID], ranks[rows[j].MapelID]
+		return iRank > 0 && (jRank == 0 || iRank < jRank)
+	})
+	number := 0
+	for i := range rows {
+		if strings.TrimSpace(rows[i].Name) != "" {
+			number++
+			rows[i].Number = number
+		}
+	}
+	return rows
+}
+
+func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate string, subjectOrder []ReportSubjectConfig) error {
 	p := reportPDF()
 	var templates []reportTemplate
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {
@@ -636,7 +684,7 @@ func reportSendPDF(c *fiber.Ctx, docs []ReportDocument, kind, identityDate strin
 		}
 		if kind == "rapor" || kind == "lengkap" {
 			general, empower := []ReportSubject{}, []ReportSubject{}
-			for i, m := range d.Subjects {
+			for i, m := range reportSubjectsForPDF(d.Subjects, subjectOrder) {
 				if strings.TrimSpace(m.Name) == "" {
 					continue
 				}
@@ -674,6 +722,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 	if kind != "rapor" && kind != "cover" && kind != "identitas" && kind != "lengkap" {
 		return fiber.ErrBadRequest
 	}
+	subjectOrder := p.savedSubjectOrder()
 	identityDate := ""
 	if kind == "identitas" || kind == "lengkap" {
 		identityDate, err = s.reportIdentityDate()
@@ -698,7 +747,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		if err = json.Unmarshal([]byte(revision.Snapshot), &d); err != nil {
 			return err
 		}
-		return reportSendPDF(c, []ReportDocument{d}, kind, identityDate)
+		return reportSendPDF(c, []ReportDocument{d}, kind, identityDate, subjectOrder)
 	}
 	studentID := c.Query("studentId")
 	docs, readiness, err := s.reportPrintDocuments(k, p, studentID)
@@ -710,7 +759,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 	}
 	// Admins can print the class's standalone pages before grades are complete.
 	if studentID == "" && (kind == "cover" || kind == "identitas") && c.Locals("role") == "admin" {
-		return reportSendPDF(c, docs, kind, identityDate)
+		return reportSendPDF(c, docs, kind, identityDate, nil)
 	}
 	for _, student := range readiness {
 		if len(student.Issues) > 0 {
@@ -718,7 +767,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 			return c.Status(fiber.StatusConflict).JSON(fiber.Map{"error": "Rapor belum lengkap. Periksa ceklis kelengkapan sebelum mengunduh.", "students": readiness})
 		}
 	}
-	return reportSendPDF(c, docs, kind, identityDate)
+	return reportSendPDF(c, docs, kind, identityDate, subjectOrder)
 }
 
 type reportPrintCheck struct {

@@ -257,7 +257,7 @@ func (s *Server) studentReportIdentity(c *fiber.Ctx) error {
 			values["admissionClass"] = ""
 		}
 		doc := ReportDocument{Student: student, Class: student.Kelas, Config: cfg, Details: ReportDetails{Identity: values}}
-		return reportSendPDF(c, []ReportDocument{doc}, "identitas", identityDate)
+		return reportSendPDF(c, []ReportDocument{doc}, "identitas", identityDate, nil)
 	}
 	return c.JSON(fiber.Map{
 		"name": student.Nama, "nis": student.NIS, "nisn": student.NISN,
