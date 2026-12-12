@@ -171,15 +171,44 @@ test('CP descriptions: 1/4/5 boundaries, server parity, and stored tutor text', 
   await selectClass()
   const beforeAI = await getGrid()
   const aiStrength = 'Ananda membaca dengan lancar dan memahami isi teks.'
-  await page.route('**/api/rapor-sumatif/ai/suggest?*', route => route.fulfill({
-    json: { strength: aiStrength, growth: 'Saran ini tidak boleh mengganti penguatan.', revision: beforeAI.period.revision },
-  }))
+  let attempts = 0
+  let releaseFirstResponse = () => {}
+  const firstResponse = new Promise<void>(resolve => { releaseFirstResponse = resolve })
+  await page.route('**/api/rapor-sumatif/ai/suggest?*', async route => {
+    attempts += 1
+    if (attempts === 1) await firstResponse
+    if (attempts === 2) {
+      await route.fulfill({ status: 503, json: { error: 'Layanan AI sementara tidak tersedia.' } })
+      return
+    }
+    await route.fulfill({
+      json: { strength: aiStrength, growth: 'Saran ini tidak boleh mengganti penguatan.', revision: beforeAI.period.revision },
+    })
+  })
   const aiButton = page.getByRole('button', { name: 'Generate AI Capaian Siswa A', exact: true })
+  const progress = page.getByRole('progressbar', { name: 'Progres AI Capaian Siswa A', exact: true })
   await aiButton.click()
+  try {
+    await expect(aiButton).toBeDisabled()
+    await expect(progress).toBeVisible()
+    await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow'))).toBeGreaterThan(0)
+    await expect(progress).not.toHaveAttribute('aria-valuenow', '100')
+  } finally {
+    releaseFirstResponse()
+  }
+  const reviewDialog = page.getByRole('dialog', { name: 'Tinjau saran AI' })
+  await expect(reviewDialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
   await page.getByRole('button', { name: 'Batal', exact: true }).click()
   await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue(custom)
   await aiButton.click()
-  await expect(page.getByRole('dialog', { name: 'Tinjau saran AI' }).getByLabel('Penguatan', { exact: true })).toHaveCount(0)
+  await expect(page.getByRole('alert').filter({ hasText: 'Layanan AI sementara tidak tersedia.' })).toBeVisible()
+  await expect(progress).toHaveCount(0)
+  const retryAI = page.getByRole('button', { name: 'Coba lagi Generate AI Capaian Siswa A', exact: true })
+  await expect(retryAI).toHaveText('Coba lagi')
+  await expect(page.getByLabel('Capaian Siswa A', { exact: true })).toHaveValue(custom)
+  await retryAI.click()
+  await expect(reviewDialog.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100')
+  await expect(reviewDialog.getByLabel('Penguatan', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: 'Terapkan pada draf' }).click()
   await save()
   expect((await getGrid()).narratives).toContainEqual(expect.objectContaining({

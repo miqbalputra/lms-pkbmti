@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Download, FileText, Printer, RefreshCw } from 'lucide-react'
+import { CheckCircle2, Download, FileText, LoaderCircle, Pencil, Printer, RefreshCw, RotateCcw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
@@ -27,16 +27,70 @@ type Subject = { mapelId: string; name: string; group: string }
 type ReportSuggestion = { studentId: string; strength: string; growth?: string; field?: ReportNarrativeField }
 type NarrativeAction = 'manual' | 'ai' | 'default'
 type NarrativeTarget = { studentId: string; field: ReportNarrativeField }
+type NarrativeRequest = NarrativeTarget & ({ status: 'running' } | { status: 'error'; message: string })
 const narrativeLabel = { strength: 'Capaian', growth: 'Penguatan' }
 const narrativeInputId = (id: string, field: ReportNarrativeField) => 'report-description-' + field + '-' + id
 
-function NarrativeActions({ label, disableAI, disableDefault, onAction }: {
-  label: string; disableAI: boolean; disableDefault?: boolean; onAction: (action: NarrativeAction) => void
+function NarrativeProgress({ label, complete = false }: { label: string; complete?: boolean }) {
+  const [estimate, setEstimate] = useState(0)
+  useEffect(() => {
+    if (complete) return
+    const started = performance.now()
+    const timer = window.setInterval(() => {
+      const elapsed = performance.now() - started
+      setEstimate(Math.min(95, Math.round(95 * (1 - Math.exp(-elapsed / 5500)))))
+    }, 180)
+    return () => window.clearInterval(timer)
+  }, [complete])
+  const progress = complete ? 100 : estimate
+  const labelText = complete ? 'Saran AI siap ditinjau' : estimate >= 90 ? 'Menunggu hasil dari AI…' : 'AI sedang menyusun deskripsi…'
+
+  return <div className={`space-y-2 rounded-lg border p-3 ${complete
+    ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+    : 'border-violet-200 bg-violet-50 text-violet-900 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-100'}`}>
+    <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+      <span className="flex items-center gap-2" role="status">
+        {complete ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : <LoaderCircle className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />}
+        {labelText}
+      </span>
+      <span className="shrink-0 tabular-nums" aria-hidden="true">{progress}%</span>
+    </div>
+    <div role="progressbar" aria-label={`Progres AI ${label}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}
+      aria-valuetext={complete ? '100% · Saran siap ditinjau' : `Perkiraan ${progress}%`}
+      className={`h-2.5 overflow-hidden rounded-full ${complete ? 'bg-emerald-200 dark:bg-emerald-900' : 'bg-violet-200 dark:bg-violet-900'}`}>
+      <div className={`h-full rounded-full motion-safe:transition-[width] motion-safe:duration-200 ${complete ? 'bg-emerald-600' : 'bg-violet-600'}`}
+        style={{ width: `${progress}%` }} />
+    </div>
+    {!complete && <p className="text-xs text-violet-700 dark:text-violet-300">Perkiraan progres</p>}
+  </div>
+}
+
+function NarrativeActions({ label, disabled = false, disableAI, disableDefault, aiHint, aiRequest, onAction }: {
+  label: string; disabled?: boolean; disableAI: boolean; disableDefault?: boolean; aiHint?: string
+  aiRequest?: NarrativeRequest | null; onAction: (action: NarrativeAction) => void
 }) {
-  return <div className="flex flex-wrap gap-1">
-    <Button size="sm" variant="outline" aria-label={'Edit manual ' + label} onClick={() => onAction('manual')}>Edit manual</Button>
-    <Button size="sm" variant="outline" aria-label={'Generate AI ' + label} disabled={disableAI} onClick={() => onAction('ai')}>Generate AI</Button>
-    <Button size="sm" variant="outline" aria-label={'Default ' + label} disabled={disableDefault} onClick={() => onAction('default')}>Default</Button>
+  const generating = aiRequest?.status === 'running'
+  const failed = aiRequest?.status === 'error'
+  return <div className="space-y-2">
+    <div className="flex flex-wrap gap-1.5">
+      <Button size="sm" variant="outline" type="button" aria-label={'Edit manual ' + label} disabled={disabled} onClick={() => onAction('manual')}
+        className="bg-sky-50 font-semibold text-sky-900 ring-sky-200 hover:bg-sky-100 dark:bg-sky-950/50 dark:text-sky-100 dark:ring-sky-800 dark:hover:bg-sky-950">
+        <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit manual
+      </Button>
+      <Button size="sm" type="button" aria-label={(failed ? 'Coba lagi Generate AI ' : 'Generate AI ') + label}
+        disabled={disabled || disableAI || generating} onClick={() => onAction('ai')}
+        className="bg-violet-700 font-semibold text-white hover:bg-violet-800 disabled:bg-violet-700 dark:bg-violet-600 dark:hover:bg-violet-500">
+        {generating ? <LoaderCircle className="h-3.5 w-3.5 motion-safe:animate-spin" aria-hidden="true" /> : <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />}
+        {generating ? 'Membuat…' : failed ? 'Coba lagi' : 'Generate AI'}
+      </Button>
+      <Button size="sm" variant="outline" type="button" aria-label={'Default ' + label} disabled={disabled || disableDefault} onClick={() => onAction('default')}
+        className="bg-amber-50 font-semibold text-amber-900 ring-amber-200 hover:bg-amber-100 dark:bg-amber-950/50 dark:text-amber-100 dark:ring-amber-800 dark:hover:bg-amber-950">
+        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" /> Default CP
+      </Button>
+    </div>
+    {generating ? <NarrativeProgress label={label} /> : failed
+      ? <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-2 py-1.5 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200">{aiRequest.message}</p>
+      : aiHint && !disabled && <p className="text-xs text-muted-foreground">{aiHint}</p>}
   </div>
 }
 type Config = { subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string; mathGradeScale: ReportGradeScale; otherGradeScale: ReportGradeScale }
@@ -173,7 +227,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const [suggestion, setSuggestion] = useState<ReportSuggestion | null>(null)
   const [suggestionQueue, setSuggestionQueue] = useState<ReportSuggestion[]>([])
   const [aiProgress, setAIProgress] = useState<{ done: number; total: number } | null>(null)
+  const [narrativeRequest, setNarrativeRequest] = useState<NarrativeRequest | null>(null)
   const aiController = useRef<AbortController | null>(null)
+  const narrativeController = useRef<AbortController | null>(null)
   const [importData, setImportData] = useState<ImportPreview | null>(null)
   const [importStudents, setImportStudents] = useState<Record<number, string>>({})
   const [importSubjects, setImportSubjects] = useState<Record<string, string>>({})
@@ -349,6 +405,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     finally { if (scopeRef.current === qs) setGridLoading(false) }
   }
   useEffect(() => {
+    setNarrativeRequest(null)
     if (!scoresOpen) return
     let cancelled = false
     const controller = new AbortController()
@@ -359,7 +416,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       if (cancelled) return
       applyGrid(data)
     }).catch(e => { if (!cancelled) setGridError(e.message) }).finally(() => { if (!cancelled) setGridLoading(false) })
-    return () => { cancelled = true; controller.abort() }
+    return () => { cancelled = true; controller.abort(); narrativeController.current?.abort() }
   }, [mapelId, qs, scoresOpen])
 
   useEffect(() => {
@@ -601,8 +658,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   function actOnNarrative(id: string, field: ReportNarrativeField, action: NarrativeAction) {
     setEditingNarrative(action === 'manual' ? { studentId: id, field } : null)
     setFocusTarget(narrativeInputId(id, field))
+    if (action !== 'ai') setNarrativeRequest(current => current?.studentId === id && current.field === field ? null : current)
     if (action === 'default') changeNarrative(id, { [narrativeSourceKey(field)]: 'default' })
-    if (action === 'ai') void run(() => suggest(id, field))
+    if (action === 'ai' && !narrativeController.current) void run(() => suggest(id, field))
   }
   function actFromReport(id: string, subject: string, field: ReportNarrativeField, action: NarrativeAction) {
     leave(() => {
@@ -679,11 +737,25 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     setEditVersion(value => value + 1)
   }
   async function suggest(id: string, field: ReportNarrativeField) {
-    if (dirty) throw new Error('Simpan perubahan sebelum meminta saran AI')
-    const result = await request('/rapor-sumatif/ai/suggest?' + qs + '&mapelId=' + mapelId, token, 'POST', { studentId: id })
-    if (result.revision !== gridRef.current?.period.revision) throw new Error('Nilai sudah berubah. Muat ulang kisi sebelum meminta saran AI.')
-    if (!result[field]?.trim()) throw new Error('Belum ada nilai CP yang sesuai untuk deskripsi ini.')
-    setSuggestion({ studentId: id, strength: result.strength, growth: result.growth || undefined, field })
+    const controller = new AbortController()
+    narrativeController.current = controller
+    const target = { studentId: id, field }
+    setNarrativeRequest({ ...target, status: 'running' })
+    try {
+      if (dirty) throw new Error('Simpan perubahan sebelum meminta saran AI.')
+      const result = await request('/rapor-sumatif/ai/suggest?' + qs + '&mapelId=' + mapelId, token, 'POST', { studentId: id }, controller.signal)
+      if (controller.signal.aborted || scopeRef.current !== qs) return
+      if (result.revision !== gridRef.current?.period.revision) throw new Error('Nilai sudah berubah. Muat ulang kisi sebelum meminta saran AI.')
+      if (!result[field]?.trim()) throw new Error('Belum ada nilai CP yang sesuai untuk deskripsi ini.')
+      setNarrativeRequest(null)
+      setSuggestion({ ...target, strength: result.strength, growth: result.growth || undefined })
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setNarrativeRequest({ ...target, status: 'error', message: e instanceof Error ? e.message : 'AI gagal membuat saran. Coba lagi.' })
+      }
+    } finally {
+      if (narrativeController.current === controller) narrativeController.current = null
+    }
   }
   async function showPDF(kind: string, all = false, version = 0, download = false) {
     if (hasChanges) throw new Error('Simpan perubahan sebelum membuka cetakan')
@@ -942,6 +1014,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           {mapelId && cps.length > 0 && <><p className="text-sm text-muted-foreground">Nilai rapor adalah rata-rata CP yang terisi, dibulatkan. Tempel blok angka dari Excel ke sel nilai pertama.</p>
             <details className="rounded-lg border bg-muted/30 p-3 text-sm"><summary className="cursor-pointer font-semibold">Bantuan deskripsi otomatis dan manual</summary><p className="mt-2 text-sm text-muted-foreground">Capaian otomatis memakai nilai CP tertinggi. Penguatan mengikuti kategori nilai yang dipilih admin. Tinjau deskripsi setelah mengisi nilai.</p>
             <p className="text-sm text-muted-foreground">Pilih Edit manual untuk mengubah teks, Generate AI untuk meninjau saran, atau Default untuk mengikuti nilai CP. Perubahan draf disimpan otomatis.</p></details>
+            {canWrite && !isArchived && !canUseAI && aiSettingsStatus !== 'loading' && <p className="text-sm text-muted-foreground">
+              {canEditAISettings ? 'AI belum tersedia. Periksa pengaturan Bantuan AI.' : 'AI belum tersedia. Hubungi admin.'}
+            </p>}
             {canUseAI && canWrite && !isArchived && !gridLoading && !gridError && <Button variant="outline" disabled={busy || dirty || scores.every(score => score.value === null)} onClick={() => void run(suggestClass)}>Bantu AI satu kelas</Button>}
           </>}
         </Card>
@@ -955,7 +1030,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           const automatic = automaticNarrative(student.id)
           const showGrowth = locked(student.id) ? !!savedNarrative?.growth : !!automatic.growth
           const needsReview = savedNarrative && narrativeNeedsReview(savedNarrative)
-          const disabled = !canWrite || inputsBusy || isArchived || gridLoading || gridConflicts.length > 0 || locked(student.id)
+          const editable = canWrite && !isArchived && !gridLoading && gridConflicts.length === 0 && !locked(student.id)
+          const disabled = !editable || inputsBusy
           return <tr key={student.id} className="border-t align-top"><td className="p-2 font-medium">{student.nama}<div className="text-xs text-muted-foreground">NIS {student.nis}{locked(student.id) ? ' · final' : ''}</div></td>{cps.map((cp, ci) => <td key={ci} className="p-1"><Input aria-required="true" className={scoreValue(student.id, cp.id) === null ? requiredClass + ' bg-amber-50 dark:bg-amber-950/20' : 'border-l-4 border-l-primary/25'} aria-label={`${student.nama} CP ${ci + 1}`} type="number" min="0" max="100" step="0.01" disabled={disabled} value={scoreValue(student.id, cp.id) ?? ''} onChange={e => { if (!e.target.validity.badInput) updateScore(student.id, cp.id, e.target.value) }} onPaste={e => {
             const raw = e.clipboardData.getData('text/plain'); if (!raw.includes('\t') && !raw.includes('\n')) return
             e.preventDefault(); const rows = raw.trimEnd().split(/\r?\n/); const updates: ReportGridScore[] = []
@@ -969,18 +1045,25 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               const source = savedNarrative?.[narrativeSourceKey(field)]
               const isDefault = !savedNarrative || source === 'default' || field === 'growth' && !savedNarrative.growth
               const editing = editingNarrative?.studentId === student.id && editingNarrative.field === field
+              const aiRequest = narrativeRequest?.studentId === student.id && narrativeRequest.field === field ? narrativeRequest : null
+              const aiHint = canUseAI && !automatic[field] ? 'Isi nilai CP agar AI bisa membuat saran.' : undefined
               const value = editing && source === 'manual' ? savedNarrative![field]
                 : locked(student.id) ? savedNarrative?.[field] || '' : isDefault ? automatic[field] : savedNarrative?.[field] || ''
               return <div key={field} className="space-y-1">
                 <Label htmlFor={narrativeInputId(student.id, field)}>{narrativeLabel[field]}</Label>
                 <textarea id={narrativeInputId(student.id, field)} aria-label={label} placeholder="Deskripsi otomatis muncul setelah nilai diisi"
-                  className={textClass} readOnly={disabled || !editing} maxLength={2000} value={value} onChange={e => editNarrative(student.id, field, e.target.value)} />
-                {!disabled && <NarrativeActions label={label} disableAI={!canUseAI || busy || dirty || !automatic[field]} disableDefault={isDefault && !editing}
+                  className={textClass + (editing ? ' border-sky-500 ring-2 ring-sky-500/20' : ' read-only:bg-muted/50')}
+                  readOnly={disabled || !editing} maxLength={2000} value={value} onChange={e => editNarrative(student.id, field, e.target.value)} />
+                {editable && <NarrativeActions label={label} disabled={inputsBusy} disableAI={!canUseAI || busy || dirty || !automatic[field]}
+                  disableDefault={isDefault && !editing} aiHint={aiHint} aiRequest={aiRequest}
                   onAction={action => actOnNarrative(student.id, field, action)} />}
               </div>
             })}
             {needsReview && <p className="text-amber-700">Nilai atau CP berubah. Tinjau kembali deskripsi yang tersimpan.</p>}
-            {needsReview && !disabled && <Button size="sm" variant="outline" onClick={() => changeNarrative(student.id)}>Tandai ditinjau</Button>}
+            {needsReview && editable && <Button size="sm" variant="outline" disabled={inputsBusy} onClick={() => changeNarrative(student.id)}
+              className="bg-emerald-50 font-semibold text-emerald-900 ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-100 dark:ring-emerald-800 dark:hover:bg-emerald-950">
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> Tandai ditinjau
+            </Button>}
           </td></tr>
         })}</tbody></table></Card>}
         {mapelId && cps.length > 0 && !gridLoading && !gridError && <Card className="sticky bottom-2 z-10 flex flex-wrap items-center justify-between gap-3 p-3">
@@ -1115,8 +1198,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     </>}
     </>}
     {identityId && <StudentIdentitySheet key={identityId} studentId={identityId} token={token} onClose={() => setIdentityId('')} />}
-    {suggestion && <div role="dialog" aria-modal="true" aria-label="Tinjau saran AI" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><Card className="w-full max-w-xl space-y-4 p-5">
+    {suggestion && <div role="dialog" aria-modal="true" aria-label="Tinjau saran AI" className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"><Card className="max-h-[calc(100dvh-2rem)] w-full max-w-xl space-y-4 overflow-y-auto p-5">
       <p className="text-xs">{suggestionQueue.length + 1} saran menunggu tinjauan</p><h3 className="font-bold">Tinjau saran AI · {students.find(s => s.id === suggestion.studentId)?.nama}</h3>
+      {suggestion.field && <NarrativeProgress label={`${narrativeLabel[suggestion.field]} ${students.find(s => s.id === suggestion.studentId)?.nama || ''}`.trim()} complete />}
       {suggestion.field !== 'growth' && <><Label>Capaian yang dikuasai</Label><textarea aria-label="Capaian yang dikuasai" className={textClass} maxLength={2000} value={suggestion.strength} onChange={e => setSuggestion({ ...suggestion, strength: e.target.value })} /></>}
       {suggestion.field !== 'strength' && suggestion.growth !== undefined && <><Label>Penguatan</Label><textarea aria-label="Penguatan" className={textClass} maxLength={2000} value={suggestion.growth} onChange={e => setSuggestion({ ...suggestion, growth: e.target.value })} /></>}
       <p className="text-xs text-muted-foreground">Periksa isinya sebelum menerapkan. Deskripsi draf disimpan otomatis setelah diterapkan.</p><div className="flex gap-2"><Button onClick={() => {
