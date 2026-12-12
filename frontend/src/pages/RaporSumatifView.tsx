@@ -19,6 +19,7 @@ import { ReportClassExcelPanel, type ClassExcelResult } from '../components/Repo
 import { ReportGradeScalesPanel, type ReportGradeScalesActions } from '../components/ReportGradeScalesPanel'
 import { StudentIdentitySheet } from '../components/StudentIdentitySheet'
 import { ReportIdentityDateSettings } from '../components/ReportIdentityDateSettings'
+import { ReportSubjectOrderSettings } from '../components/ReportSubjectOrderSettings'
 import { useNavigate } from 'react-router-dom'
 
 type Student = { id: string; nama: string; nis: string; nisn: string; kelasId?: string }
@@ -313,7 +314,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const canSaveForm = dirty && !formValidation && (
     scoresOpen && canWrite && !gridLoading && !gridError && !gridConflicts.length && cps.length > 0 ||
     tab === 'rapor' && canManage && !!doc && !locked(studentId) ||
-    tab === 'pengaturan' && canManage && !!config && (!settingsLocked || isAdmin)
+    tab === 'pengaturan' && canManage && !!config && !settingsLocked
   )
   const aiValidation = aiDirty && (ai.model.length > 100 || /[\s?#\\]/.test(ai.model) || ai.provider !== 'compatible' && ai.model.includes('/'))
     ? 'ID model AI tidak valid.' : ''
@@ -556,12 +557,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     await loadDocument(version).catch(() => undefined)
   }
   async function saveConfig(version: number) {
-    const next: Period = settingsLocked
-      ? await request('/rapor-sumatif/subject-order?' + qs, token, 'PUT', {
-          revision: period.revision,
-          subjects: config?.subjects.map(({ mapelId, group }) => ({ mapelId, group })),
-        })
-      : await request('/rapor-sumatif/config?' + qs, token, 'PUT', { revision: period.revision, config })
+    const next: Period = await request('/rapor-sumatif/config?' + qs, token, 'PUT', { revision: period.revision, config })
     setPeriod(next); invalidateReport()
     if (formEdit.current !== version) return
     setDirty(false)
@@ -928,6 +924,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div><h2 className="text-xl font-bold">{nilaiOnly ? 'Input Nilai Rapor' : 'Rapor Semester'}</h2><p className="text-sm text-muted-foreground">{nilaiOnly ? 'Isi nilai per Capaian Pembelajaran (CP) dan tinjau deskripsi yang masuk ke rapor semester.' : 'Periksa kelengkapan, finalkan, lalu terbitkan rapor untuk orang tua.'}</p></div>
       <div className="flex flex-wrap gap-2">
+        {isAdmin && !readOnly && !nilaiOnly && <ReportSubjectOrderSettings token={token} disabled={busy} />}
         {isAdmin && !readOnly && !nilaiOnly && <ReportIdentityDateSettings token={token} disabled={busy} />}
         {canEditAISettings && <Button variant="outline" disabled={busy} onClick={() => leave(() => {
           if (aiSettingsOpen) setTab(previousReportTab.current)
@@ -1257,27 +1254,12 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
         <Card id="report-config" tabIndex={-1} className="space-y-4 p-4"><h3 className="font-bold">Identitas dan cetak rapor</h3><p className="text-sm text-muted-foreground">Lembar rapor semester 1 ditandatangani orang tua/wali dan wali kelas. Semester 2 ditambah tanda tangan Kepala PKBM tersendiri di bagian paling akhir tengah, di bawah orang tua/wali dan wali kelas.</p>{settingsLocked && <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pengaturan kelas dikunci</strong><p>Identitas dan pengaturan ekstrakurikuler dikunci karena sudah ada rapor final atau terbit. Wali kelas atau admin dapat membuka revisi rapor yang terkait untuk mengoreksi data tersebut.</p><Button variant="outline" disabled={busy} onClick={() => leave(() => { setStudentId(records.find(r => ['final', 'published'].includes(r.status))?.studentId || ''); setTab('rapor') })}>Lihat rapor yang terkunci</Button></div>}<p className="text-sm text-muted-foreground">Kolom bertanda Wajib harus lengkap sebelum finalisasi. Draf pengaturan dapat disimpan bertahap.</p><fieldset disabled={settingsDisabled || settingsLocked} className="grid gap-3 sm:grid-cols-2">{[['program', 'Program'], ['phase', 'Fase'], ['city', 'Tempat penetapan'], ['date', 'Tanggal rapor'], ['teacher', 'Nama wali kelas'], ['teacherNip', 'NIP wali kelas'], ['principal', 'Nama kepala PKBM'], ['principalNip', 'NIP kepala PKBM']].map(([key, label]) => { const mandatory = key === 'date' || key === 'teacher' || key === 'principal' && semester === 'Genap'; return <div key={key}><Label htmlFor={'report-config-' + key}>{label} {mandatory ? <span className="text-xs font-semibold text-primary">Wajib</span> : key.endsWith('Nip') ? <span className="text-xs text-muted-foreground">Opsional</span> : null}</Label><Input id={'report-config-' + key} className={mandatory ? requiredClass : undefined} required={mandatory} aria-required={mandatory} aria-label={label} type={key === 'date' ? 'date' : 'text'} value={String(config[key as keyof Config] || '')} onChange={e => { setConfig({ ...config, [key]: e.target.value }); markEdited() }} /></div> })}
           <div><Label>Tanda tangan kepala PKBM (semester 2, opsional, PNG)</Label><Input aria-label="Gambar tanda tangan kepala PKBM" type="file" accept="image/png" onChange={e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 300000) { toast.error('Gambar maksimal 300 KB'); return }; const reader = new FileReader(); const targetScope = qs; reader.onload = () => { if (scopeRef.current !== targetScope || activeTabRef.current !== 'pengaturan') return; setConfig(current => current ? { ...current, principalSignature: String(reader.result) } : current); markEdited() }; reader.readAsDataURL(file) }} />{config.principalSignature && <Button variant="ghost" onClick={() => { setConfig({ ...config, principalSignature: '' }); markEdited() }}>Hapus gambar tanda tangan</Button>}</div>
           </fieldset>
-          <fieldset disabled={settingsDisabled} className="space-y-2" aria-labelledby="report-subject-order">
-            <h4 id="report-subject-order" className="font-semibold">Urutan dan kelompok mata pelajaran</h4>
-            <p className="text-sm text-muted-foreground">{isAdmin
-              ? 'Urutan dan kelompok yang disimpan di sini dipakai saat PDF dibuat, termasuk untuk rapor yang sudah final atau terbit.'
-              : 'Hanya admin yang dapat mengubah urutan dan kelompok mata pelajaran pada PDF rapor.'}</p>
-            {config.subjects.map((m, i) => <div key={m.mapelId} className="flex flex-wrap gap-2">
-              <Input className="min-w-56 flex-1" aria-label="Nama cetak mapel" value={m.name} disabled={settingsLocked} onChange={e => {
+          <fieldset disabled={settingsDisabled || settingsLocked} className="space-y-2" aria-labelledby="report-subject-names">
+            <h4 id="report-subject-names" className="font-semibold">Nama mata pelajaran di rapor rombel ini</h4>
+            <p className="text-sm text-muted-foreground">Urutan dan kelompok di PDF mengikuti pengaturan <strong>Urutan mapel semua kelas</strong> yang ditetapkan admin.</p>
+            <div className="grid gap-2 sm:grid-cols-2">{config.subjects.map((m, i) => <Input key={m.mapelId} aria-label={'Nama cetak ' + m.name} value={m.name} onChange={e => {
                 setConfig({ ...config, subjects: config.subjects.map((v, j) => i === j ? { ...v, name: e.target.value } : v) }); markEdited()
-              }} />
-              <Select className="w-48" aria-label={'Kelompok ' + m.name} value={m.group} disabled={!isAdmin} onChange={e => {
-                const subjects = config.subjects.map((v, j) => i === j ? { ...v, group: e.target.value } : v)
-                setConfig({ ...config, subjects: [...subjects.filter(v => v.group !== 'pemberdayaan'), ...subjects.filter(v => v.group === 'pemberdayaan')] }); markEdited()
-              }}>
-                <option value="umum">Mapel umum</option><option value="pemberdayaan">Pemberdayaan / keterampilan</option>
-              </Select>
-              {isAdmin && <Button variant="outline" aria-label={'Naikkan ' + m.name} disabled={config.subjects[i - 1]?.group !== m.group} onClick={() => {
-                const subjects = [...config.subjects]
-                subjects.splice(i - 1, 2, subjects[i], subjects[i - 1])
-                setConfig({ ...config, subjects }); markEdited()
-              }}>Naik</Button>}
-            </div>)}
+              }} />)}</div>
           </fieldset>
           <fieldset disabled={settingsDisabled || settingsLocked}>
           <section className="space-y-3 rounded-xl border p-4 sm:col-span-2" aria-label="Pengaturan ekstrakurikuler kelas">

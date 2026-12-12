@@ -620,12 +620,6 @@ func reportRenderTemplate(p *gofpdf.Fpdf, t reportTemplate, d ReportDocument, fr
 		p.CellFormat(25, 4, fmt.Sprintf("Halaman | %d", page), "", 0, "R", false, 0, "")
 	}
 }
-func (p ReportPeriod) savedSubjectOrder() []ReportSubjectConfig {
-	var cfg ReportConfig
-	reportDecode(p.Config, &cfg)
-	return cfg.Subjects
-}
-
 func reportSubjectsForPDF(subjects []ReportSubject, order []ReportSubjectConfig) []ReportSubject {
 	if len(order) == 0 {
 		return subjects
@@ -722,7 +716,13 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 	if kind != "rapor" && kind != "cover" && kind != "identitas" && kind != "lengkap" {
 		return fiber.ErrBadRequest
 	}
-	subjectOrder := p.savedSubjectOrder()
+	var subjectOrder []ReportSubjectConfig
+	if kind == "rapor" || kind == "lengkap" {
+		subjectOrder, err = s.reportPrintSubjectOrder(p)
+		if err != nil {
+			return err
+		}
+	}
 	identityDate := ""
 	if kind == "identitas" || kind == "lengkap" {
 		identityDate, err = s.reportIdentityDate()

@@ -201,12 +201,15 @@ func reportFixture(t *testing.T) (*Server, *fiber.App, string, Kelas, []PesertaD
 func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	s, app, admin, k, students, _ := reportFixture(t)
 	second := MataPelajaran{NamaMapel: "Matematika", KodeMapel: "MTK-URUT", IsActive: true}
+	third := MataPelajaran{NamaMapel: "IPA", KodeMapel: "IPA-URUT", IsActive: true}
 	wali := User{Username: "wali-urutan-rapor", Role: "guru", TutorID: k.WaliKelasID, IsActive: true}
-	if err := s.db.Create(&second).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.Create(&KelasMapel{KelasID: k.ID, MapelID: second.ID}).Error; err != nil {
-		t.Fatal(err)
+	for _, subject := range []*MataPelajaran{&second, &third} {
+		if err := s.db.Create(subject).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := s.db.Create(&KelasMapel{KelasID: k.ID, MapelID: subject.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.db.Create(&wali).Error; err != nil {
 		t.Fatal(err)
@@ -219,7 +222,10 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	call := func(method, path, token string, body any, want int) []byte {
 		t.Helper()
 		endpoint, extra, _ := strings.Cut(path, "&")
-		url := "/api/rapor-sumatif/" + endpoint + qs
+		url := "/api/rapor-sumatif/" + endpoint
+		if endpoint != "global-subject-order" {
+			url += qs
+		}
 		if extra != "" {
 			url += "&" + extra
 		}
@@ -250,13 +256,14 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 		call("PUT", "config", token, fiber.Map{"revision": revision, "config": cfg}, want)
 	}
 	period, config := read(waliToken)
-	if len(config.Subjects) != 2 {
-		t.Fatalf("expected two subjects: %+v", config.Subjects)
+	if len(config.Subjects) != 3 {
+		t.Fatalf("expected three subjects: %+v", config.Subjects)
 	}
 	changed := config
-	changed.Subjects = []ReportSubjectConfig{config.Subjects[1], config.Subjects[0]}
+	changed.Subjects = []ReportSubjectConfig{config.Subjects[1], config.Subjects[0], config.Subjects[2]}
 	write(waliToken, period.Revision, changed, 403)
-	changed.Subjects = []ReportSubjectConfig{config.Subjects[0], config.Subjects[1]}
+	write(admin, period.Revision, changed, 403)
+	changed.Subjects = append([]ReportSubjectConfig(nil), config.Subjects...)
 	changed.Subjects[0].Group = "pemberdayaan"
 	write(waliToken, period.Revision, changed, 403)
 	changed.Subjects = config.Subjects[:1]
@@ -271,19 +278,16 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	if config.City != "Kota yang diisi wali kelas" {
 		t.Fatal("wali kelas could not save the remaining settings")
 	}
-	wantFirst := config.Subjects[1].MapelID
-	config.Subjects = []ReportSubjectConfig{config.Subjects[1], config.Subjects[0]}
-	write(admin, period.Revision, config, 200)
-	period, config = read(waliToken)
-	if config.Subjects[0].MapelID != wantFirst {
-		t.Fatalf("admin order was not used: %+v", config.Subjects)
+	if err := s.db.First(&period, "id = ?", period.ID).Error; err != nil {
+		t.Fatal(err)
 	}
 
 	score := 88.0
 	oldRows := []ReportSubject{
 		{ReportSubjectConfig: config.Subjects[0], Number: 1, Score: &score, Strength: "Deskripsi lama"},
 		{ReportSubjectConfig: config.Subjects[1], Number: 2},
-		{ReportSubjectConfig: ReportSubjectConfig{MapelID: "legacy", Name: "Mapel historis", Group: "umum"}, Number: 3},
+		{ReportSubjectConfig: config.Subjects[2], Number: 3},
+		{ReportSubjectConfig: ReportSubjectConfig{MapelID: "legacy", Name: "Mapel historis", Group: "umum"}, Number: 4},
 	}
 	document := reportJSON(ReportDocument{Student: students[0], Config: config, Subjects: oldRows})
 	record := ReportRecord{PeriodID: period.ID, StudentID: students[0].ID, Status: "final", Version: 1, Snapshot: document}
@@ -314,11 +318,37 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	if err := s.db.Create(&published).Error; err != nil {
 		t.Fatal(err)
 	}
+	smallClass := Kelas{Jenjang: 2, NamaRombel: "Sedikit Mapel", PokjarID: k.PokjarID, TahunAjaranID: k.TahunAjaranID, WaliKelasID: k.WaliKelasID}
+	if err := s.db.Create(&smallClass).Error; err != nil {
+		t.Fatal(err)
+	}
+	smallStudent := PesertaDidik{Nama: "Siswa kelas kedua", NIS: "R-003", NISN: "1234567892", KelasID: smallClass.ID}
+	if err := s.db.Create(&smallStudent).Error; err != nil {
+		t.Fatal(err)
+	}
+	smallConfig := ReportConfig{Subjects: []ReportSubjectConfig{oldRows[1].ReportSubjectConfig, oldRows[2].ReportSubjectConfig}}
+	for _, subject := range smallConfig.Subjects {
+		if err := s.db.Create(&KelasMapel{KelasID: smallClass.ID, MapelID: subject.MapelID}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	smallPeriod := ReportPeriod{ReportScope: ReportScope{smallClass.ID, k.TahunAjaranID, "Genap"}, Revision: 1, Config: reportJSON(smallConfig)}
+	if err := s.db.Create(&smallPeriod).Error; err != nil {
+		t.Fatal(err)
+	}
+	smallRows := []ReportSubject{oldRows[1], oldRows[2]}
+	smallRecord := ReportRecord{PeriodID: smallPeriod.ID, StudentID: smallStudent.ID, Status: "final", Version: 1,
+		Snapshot: reportJSON(ReportDocument{Student: smallStudent, Class: smallClass, Config: smallConfig, Scope: smallPeriod.ReportScope, Subjects: smallRows})}
+	if err := s.db.Create(&smallRecord).Error; err != nil {
+		t.Fatal(err)
+	}
 	subjects := []fiber.Map{
+		{"mapelId": oldRows[2].MapelID, "group": "umum"},
 		{"mapelId": oldRows[1].MapelID, "group": "umum", "name": "Nama ini tidak boleh tersimpan"},
 		{"mapelId": oldRows[0].MapelID, "group": "pemberdayaan"},
 	}
-	lockedInput := fiber.Map{"revision": period.Revision, "subjects": subjects, "config": fiber.Map{"city": "Kota lain"}}
+	globalInput := fiber.Map{"revision": 0, "subjects": subjects}
+	globalPath := "global-subject-order"
 	printPath := "print&studentId=" + record.StudentID
 	pageStream := regexp.MustCompile(`(?s)/Contents \d+ 0 R>>\nendobj\n\d+ 0 obj\n[^\n]+\nstream\n(.*?)\nendstream`)
 	pages := func(pdf []byte) []byte {
@@ -334,11 +364,29 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	}
 	oldPDF := pages(call("GET", printPath, admin, nil, 200))
 	oldClassPDF := pages(call("GET", "print", admin, nil, 200))
+	printSmallClass := func() []byte {
+		t.Helper()
+		res, err := makeRequest(app, "GET", "/api/rapor-sumatif/print?kelasId="+smallClass.ID+"&semester=Genap", admin, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, err := io.ReadAll(res.Body)
+		if err != nil || res.StatusCode != 200 {
+			t.Fatalf("small class PDF: status %d, error %v: %s", res.StatusCode, err, data)
+		}
+		return pages(data)
+	}
+	oldSmallPDF := printSmallClass()
+	if order, err := s.reportPrintSubjectOrder(smallPeriod); err != nil || len(order) != 2 || order[0].MapelID != smallRows[0].MapelID {
+		t.Fatalf("original class order should apply before enabling the global order: %+v (%v)", order, err)
+	}
 	write(admin, period.Revision, config, 409)
-	call("PUT", "subject-order", waliToken, lockedInput, 403)
-	call("PUT", "subject-order", admin, fiber.Map{"revision": period.Revision, "subjects": []fiber.Map{subjects[0], subjects[0]}}, 400)
-	call("PUT", "subject-order", admin, lockedInput, 200)
-	call("PUT", "subject-order", admin, lockedInput, 409)
+	call("GET", globalPath, waliToken, nil, 403)
+	call("PUT", globalPath, waliToken, globalInput, 403)
+	call("PUT", globalPath, admin, fiber.Map{"revision": 0, "subjects": []fiber.Map{subjects[0], subjects[0], subjects[2]}}, 400)
+	call("PUT", globalPath, admin, globalInput, 200)
+	call("PUT", globalPath, admin, globalInput, 409)
 	newPDF := pages(call("GET", printPath, admin, nil, 200))
 	versionPDF := pages(call("GET", printPath+"&version=1", admin, nil, 200))
 	if bytes.Equal(oldPDF, newPDF) || bytes.Equal(oldClassPDF, pages(call("GET", "print", admin, nil, 200))) {
@@ -346,6 +394,9 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	}
 	if !bytes.Equal(newPDF, versionPDF) {
 		t.Fatal("printing a historic version did not use the updated settings")
+	}
+	if bytes.Equal(oldSmallPDF, printSmallClass()) {
+		t.Fatal("the global order did not reach a different class and semester")
 	}
 	res, err := makeRequest(app, "GET", "/api/orang-tua/anak/"+published.StudentID+"/rapor-terbit/"+published.ID+"/print", parentToken, nil, "")
 	if err != nil {
@@ -356,13 +407,24 @@ func TestReportSubjectOrderAdminOnly(t *testing.T) {
 	if err != nil || res.StatusCode != 200 || !bytes.Equal(pages(parentPDF), pages(call("GET", "print&studentId="+published.StudentID, admin, nil, 200))) {
 		t.Fatalf("parent and admin PDFs should match, status %d: %v", res.StatusCode, err)
 	}
-	_, config = read(admin)
-	if config.City != "Kota yang diisi wali kelas" || config.Subjects[0].MapelID != oldRows[1].MapelID || config.Subjects[0].Name != oldRows[1].Name || config.Subjects[1].Group != "pemberdayaan" {
-		t.Fatalf("unexpected locked configuration: %+v", config)
+	var persistedPeriod ReportPeriod
+	if err := s.db.First(&persistedPeriod, "id = ?", period.ID).Error; err != nil {
+		t.Fatal(err)
 	}
-	rows := reportSubjectsForPDF(oldRows, config.Subjects)
-	if len(rows) != 3 || rows[0].MapelID != oldRows[1].MapelID || rows[0].Number != 1 || rows[1].MapelID != "legacy" || rows[1].Number != 2 || rows[2].MapelID != oldRows[0].MapelID || rows[2].Number != 3 || rows[2].Group != "pemberdayaan" || rows[2].Score != &score || rows[2].Strength != "Deskripsi lama" {
+	if persistedPeriod.Revision != period.Revision || persistedPeriod.Config != period.Config {
+		t.Fatal("global subject order changed the stored class settings")
+	}
+	order, err := s.reportPrintSubjectOrder(persistedPeriod)
+	if err != nil || len(order) != 3 || order[1].Name != oldRows[1].Name {
+		t.Fatalf("unexpected global settings: %+v (%v)", order, err)
+	}
+	rows := reportSubjectsForPDF(oldRows, order)
+	if len(rows) != 4 || rows[0].MapelID != oldRows[2].MapelID || rows[0].Number != 1 || rows[1].MapelID != oldRows[1].MapelID || rows[1].Number != 2 || rows[2].MapelID != "legacy" || rows[2].Number != 3 || rows[3].MapelID != oldRows[0].MapelID || rows[3].Number != 4 || rows[3].Group != "pemberdayaan" || rows[3].Score != &score || rows[3].Strength != "Deskripsi lama" {
 		t.Fatalf("unexpected printed subject rows: %+v", rows)
+	}
+	rows = reportSubjectsForPDF(smallRows, order)
+	if len(rows) != 2 || rows[0].MapelID != smallRows[1].MapelID || rows[0].Number != 1 || rows[1].MapelID != smallRows[0].MapelID || rows[1].Number != 2 {
+		t.Fatalf("global order inserted subjects or misnumbered rows in a class with fewer subjects: %+v", rows)
 	}
 	if err := s.db.First(&record, "id = ?", record.ID).Error; err != nil {
 		t.Fatal(err)
