@@ -109,8 +109,8 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 	create(&KelasMapel{KelasID: parallel.ID, MapelID: math.ID})
 	legacyAssignment := ReportCPAssignment{TahunAjaranID: k.TahunAjaranID, Jenjang: k.Jenjang, UserID: owner.ID}
 	create(&legacyAssignment)
-	sharedStudent := students[0].ID
-	create(&RiwayatKelasPesertaDidik{PesertaDidikID: sharedStudent, KelasID: parallel.ID, TahunAjaranID: k.TahunAjaranID})
+	parallelStudent := PesertaDidik{Nama: "Siswa S", NIS: "S-001", NISN: "1234567892", KelasID: parallel.ID}
+	create(&parallelStudent)
 	seedLegacy := func(row Kelas, label string) (ReportCP, PesertaDidik) {
 		t.Helper()
 		student := PesertaDidik{Nama: "Siswa " + row.NamaRombel, NIS: "L-" + row.NamaRombel, NISN: "LN-" + row.NamaRombel, KelasID: row.ID}
@@ -227,12 +227,13 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 	call("PUT", gridPath(parallel, "Ganjil"), ownerToken, reportGridInput{CPs: b.CPs}, 403, nil)
 	call("PUT", base+"/grid"+scope(k, "Ganjil")+"&mapelId=unlinked", ownerToken, reportGridInput{CPs: a.CPs}, 400, nil)
 	for _, sample := range []struct {
-		row    Kelas
-		result gridResponse
-		token  string
-		value  float64
-	}{{k, a, ownerToken, 81}, {parallel, b, admin, 94}} {
-		call("PUT", gridPath(sample.row, "Ganjil"), sample.token, reportGridInput{Revision: sample.result.Period.Revision, CPs: sample.result.CPs, Scores: []ReportScore{{CPID: sample.result.CPs[0].ID, StudentID: sharedStudent, Value: &sample.value}}}, 200, nil)
+		row       Kelas
+		result    gridResponse
+		token     string
+		value     float64
+		studentID string
+	}{{k, a, ownerToken, 81, students[0].ID}, {parallel, b, admin, 94, parallelStudent.ID}} {
+		call("PUT", gridPath(sample.row, "Ganjil"), sample.token, reportGridInput{Revision: sample.result.Period.Revision, CPs: sample.result.CPs, Scores: []ReportScore{{CPID: sample.result.CPs[0].ID, StudentID: sample.studentID, Value: &sample.value}}}, 200, nil)
 	}
 	a, b = grid(k, "Ganjil"), grid(parallel, "Ganjil")
 	if len(a.Scores) != 1 || len(b.Scores) != 1 || a.Scores[0].CPID == b.Scores[0].CPID || *a.Scores[0].Value != 81 || *b.Scores[0].Value != 94 {
@@ -248,7 +249,7 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 	a = grid(k, "Ganjil")
 	updatedScore := 83.0
 	call("PUT", gridPath(k, "Ganjil"), ownerToken, reportGridInput{
-		Revision: a.Period.Revision, CPs: a.CPs, Scores: []ReportScore{{CPID: a.CPs[0].ID, StudentID: sharedStudent, Value: &updatedScore}},
+		Revision: a.Period.Revision, CPs: a.CPs, Scores: []ReportScore{{CPID: a.CPs[0].ID, StudentID: students[0].ID, Value: &updatedScore}},
 	}, 200, nil)
 	if scores := grid(k, "Ganjil").Scores; len(scores) != 1 || scores[0].Value == nil || *scores[0].Value != updatedScore {
 		t.Fatalf("homeroom score was not saved after CP reassignment: %+v", scores)
@@ -265,7 +266,7 @@ func TestReportCPJenjangAssignmentAndPreservation(t *testing.T) {
 		t.Fatal("Bahasa Indonesia missing from report")
 		return ReportSubject{}
 	}
-	if d := document(parallel, sharedStudent); d.Score == nil || *d.Score != 94 || !strings.Contains(d.Strength, "membaca teks sederhana") {
+	if d := document(parallel, parallelStudent.ID); d.Score == nil || *d.Score != 94 || !strings.Contains(d.Strength, "membaca teks sederhana") {
 		t.Fatalf("shared CP not reflected in report: %+v", d)
 	}
 	if g := grid(matching, "Ganjil"); g.CPSource != "shared" || g.CPs[0].ID != matchingCP.ID || len(g.Scores) != 1 || *g.Scores[0].Value != 0 {

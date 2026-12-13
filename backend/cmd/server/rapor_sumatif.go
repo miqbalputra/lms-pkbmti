@@ -281,7 +281,16 @@ func (s *Server) reportScope(c *fiber.Ctx, write bool) (Kelas, ReportPeriod, err
 }
 func (s *Server) reportRoster(db *gorm.DB, k Kelas) ([]PesertaDidik, error) {
 	rows := []PesertaDidik{}
-	err := db.Where("(kelas_id = ? OR id IN (?)) AND status <> ?", k.ID, db.Model(&RiwayatKelasPesertaDidik{}).Select("peserta_didik_id").Where("kelas_id = ? AND tahun_ajaran_id = ?", k.ID, k.TahunAjaranID), "pindah").Order("urutan, nama, id").Find(&rows).Error
+	// Rombel saat ini mengalahkan riwayat perpindahan pada tahun yang sama.
+	classes := db.Model(&Kelas{}).Select("id").Where("tahun_ajaran_id = ?", k.TahunAjaranID)
+	history := db.Model(&RiwayatKelasPesertaDidik{}).
+		Select("peserta_didik_id, kelas_id, ROW_NUMBER() OVER (PARTITION BY peserta_didik_id ORDER BY created_at DESC, id DESC) AS rn").
+		Where("tahun_ajaran_id = ?", k.TahunAjaranID)
+	lastMembers := db.Table("(?) AS history", history).Select("peserta_didik_id").
+		Where("rn = 1 AND kelas_id = ?", k.ID)
+	err := db.Where("status <> ?", "pindah").
+		Where("kelas_id = ? OR (kelas_id NOT IN (?) AND id IN (?))", k.ID, classes, lastMembers).
+		Order("urutan, nama, id").Find(&rows).Error
 	return rows, err
 }
 func (s *Server) reportConfig(db *gorm.DB, k Kelas, p ReportPeriod) (ReportConfig, error) {

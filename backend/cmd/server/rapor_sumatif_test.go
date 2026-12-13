@@ -869,3 +869,45 @@ func TestReportPDFLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestReportRosterTransfer(t *testing.T) {
+	s, _, _, old, students, _ := reportFixture(t)
+	id := students[0].ID
+	next := Kelas{Jenjang: old.Jenjang, NamaRombel: "Transfer", PokjarID: old.PokjarID, TahunAjaranID: old.TahunAjaranID}
+	year := TahunAjaran{NamaTahunAjaran: "Next"}
+	for _, row := range []any{&next, &year} {
+		if err := s.db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := Kelas{Jenjang: 2, NamaRombel: "Later", PokjarID: old.PokjarID, TahunAjaranID: year.ID}
+	if err := s.db.Create(&later).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i, k := range []Kelas{old, next} {
+		h := RiwayatKelasPesertaDidik{Base: Base{CreatedAt: time.Now().Add(time.Duration(i) * time.Hour)}, PesertaDidikID: id, KelasID: k.ID, TahunAjaranID: old.TahunAjaranID}
+		if err := s.db.Create(&h).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, current := range []Kelas{next, later} {
+		if err := s.db.Model(&PesertaDidik{}).Where("id = ?", id).Update("kelas_id", current.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, k := range []Kelas{old, next, later} {
+			rows, err := s.reportRoster(s.db, k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range rows {
+				if row.ID == id {
+					found = true
+				}
+			}
+			if found != (k.ID == next.ID || k.ID == current.ID) {
+				t.Fatalf("current %s, roster %s: found=%v", current.NamaRombel, k.NamaRombel, found)
+			}
+		}
+	}
+}
