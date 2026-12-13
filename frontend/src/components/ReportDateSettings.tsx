@@ -6,9 +6,18 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from './ui/input'
 import { Label } from './ui/label'
 
-const path = '/rapor-sumatif/identity-settings'
+type DateSettingsProps = {
+  token: string
+  disabled: boolean
+  period?: { year: string; name: string; semester: string; onSaved: (date: string) => void }
+}
 
-export function ReportIdentityDateSettings({ token, disabled }: { token: string; disabled: boolean }) {
+export function ReportDateSettings({ token, disabled, period }: DateSettingsProps) {
+  const path = period
+    ? '/rapor-sumatif/semester-date?' + new URLSearchParams({ tahunAjaranId: period.year, semester: period.semester })
+    : '/rapor-sumatif/identity-settings'
+  const label = period ? 'Tanggal rapor' : 'Tanggal identitas'
+  const id = period ? 'report-semester-date' : 'report-identity-date'
   const [open, setOpen] = useState(false)
   const [savedDate, setSavedDate] = useState<string>()
   const [date, setDate] = useState('')
@@ -25,7 +34,7 @@ export function ReportIdentityDateSettings({ token, disabled }: { token: string;
       setSavedDate(result.date)
       setDate(result.date)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Tanggal identitas gagal dimuat.')
+      setError(cause instanceof Error ? cause.message : label + ' gagal dimuat.')
     } finally {
       setLoading(false)
     }
@@ -39,9 +48,10 @@ export function ReportIdentityDateSettings({ token, disabled }: { token: string;
     try {
       await request(path, token, 'PUT', { date })
       setOpen(false)
-      toast.success('Tanggal identitas untuk semua kelas tersimpan.')
+      period?.onSaved(date)
+      toast.success(label + ' untuk semua kelas tersimpan.')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Tanggal identitas gagal disimpan.')
+      setError(cause instanceof Error ? cause.message : label + ' gagal disimpan.')
     } finally {
       setSaving(false)
     }
@@ -52,19 +62,19 @@ export function ReportIdentityDateSettings({ token, disabled }: { token: string;
     setOpen(next)
     if (next) void load()
   }}>
-    <DialogTrigger asChild><Button variant="outline" disabled={disabled || loading}>Atur tanggal identitas</Button></DialogTrigger>
+    <DialogTrigger asChild><Button variant="outline" disabled={disabled || loading}>Atur {label.toLowerCase()}</Button></DialogTrigger>
     <DialogContent className="sm:max-w-md" onInteractOutside={event => event.preventDefault()}>
       <DialogHeader className="pr-12">
-        <DialogTitle>Tanggal Identitas Peserta Didik</DialogTitle>
-        <DialogDescription>Tanggal ini dicetak di atas nama jabatan Kepala PKBM pada lembar identitas semua kelas.</DialogDescription>
+        <DialogTitle>{period ? 'Tanggal rapor semua kelas dan rombel' : 'Tanggal Identitas Peserta Didik'}</DialogTitle>
+        <DialogDescription>{period ? <>Semester {period.semester} · {period.name}. Tanggal ini berlaku untuk semua kelas dan rombel, termasuk cetak ulang rapor final dan terbit. Tanggal lembar identitas tetap terpisah.</> : 'Tanggal ini dicetak di atas nama jabatan Kepala PKBM pada lembar identitas semua kelas.'}</DialogDescription>
       </DialogHeader>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {loading && <p role="status" className="text-sm">Memuat tanggal identitas…</p>}
       {!loading && savedDate === undefined && <Button type="button" variant="outline" onClick={() => void load()}>Muat ulang</Button>}
       {!loading && savedDate !== undefined && <form onSubmit={save} className="space-y-4">
         <div className="space-y-2">
-          <Label htmlFor="report-identity-date">Tanggal identitas</Label>
-          <Input id="report-identity-date" type="date" required value={date} disabled={saving} onChange={event => setDate(event.target.value)} />
+          <Label htmlFor={id}>{label}</Label>
+          <Input id={id} type="date" required value={date} disabled={saving} onChange={event => setDate(event.target.value)} />
         </div>
         <div className="flex justify-end">
           <Button type="submit" disabled={!date || date === savedDate || saving}>{saving ? 'Menyimpan…' : 'Simpan tanggal'}</Button>

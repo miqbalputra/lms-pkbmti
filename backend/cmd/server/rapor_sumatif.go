@@ -90,6 +90,7 @@ type ReportSubjectConfig struct {
 	gradeScale ReportGradeScale
 }
 type ReportConfig struct {
+	GlobalDate         bool                  `json:"globalDate,omitempty"`
 	Subjects           []ReportSubjectConfig `json:"subjects"`
 	Program            string                `json:"program"`
 	Phase              string                `json:"phase"`
@@ -151,12 +152,14 @@ type ReportDocument struct {
 }
 
 func reportModels() []interface{} {
-	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}, &StudentReportIdentity{}, &ReportIdentitySettings{}, &ReportSubjectOrderSettings{}}
+	return []interface{}{&ReportPeriod{}, &ReportCP{}, &ReportScore{}, &ReportNarrative{}, &ReportRecord{}, &ReportRevision{}, &ReportImport{}, &ReportSettings{}, &ReportCPAssignment{}, &ReportCPSubjectAssignment{}, &ReportCPTemplate{}, &ReportCPPokjar{}, &ReportCPPokjarBinding{}, &ReportCPRombel{}, &StudentReportIdentity{}, &ReportIdentitySettings{}, &ReportSemesterDate{}, &ReportSubjectOrderSettings{}}
 }
 func (s *Server) reportRoutes(api fiber.Router) {
 	api.Get("/rapor-sumatif/classes", s.reportClasses)
 	api.Get("/rapor-sumatif/period", s.reportPeriod)
 	api.Put("/rapor-sumatif/config", s.reportSaveConfig)
+	api.Get("/rapor-sumatif/semester-date", s.reportSemesterDate)
+	api.Put("/rapor-sumatif/semester-date", s.reportSemesterDate)
 	api.Get("/rapor-sumatif/global-subject-order", s.reportGlobalSubjectOrder)
 	api.Put("/rapor-sumatif/global-subject-order", s.reportGlobalSubjectOrder)
 	api.Get("/rapor-sumatif/grade-scales", s.reportReadGradeScales)
@@ -350,6 +353,9 @@ func (s *Server) reportConfig(db *gorm.DB, k Kelas, p ReportPeriod) (ReportConfi
 	sort.SliceStable(cfg.Subjects, func(i, j int) bool {
 		return cfg.Subjects[i].Group != "pemberdayaan" && cfg.Subjects[j].Group == "pemberdayaan"
 	})
+	if err := cfg.applySemesterDate(db, k.TahunAjaranID, p.Semester); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
@@ -527,6 +533,10 @@ func (s *Server) reportSaveConfig(c *fiber.Ctx) error {
 		// The dedicated endpoints own the attendance source and grade scales.
 		var previous ReportConfig
 		reportDecode(p.Config, &previous)
+		in.Config.GlobalDate = false
+		if current.GlobalDate {
+			in.Config.Date = previous.Date
+		}
 		in.Config.AttendanceMode = previous.AttendanceMode
 		scales := p.effectiveGradeScales(previous)
 		if (in.Config.MathGradeScale != nil && *in.Config.MathGradeScale != scales.Math) || (in.Config.OtherGradeScale != nil && *in.Config.OtherGradeScale != scales.Other) {
@@ -872,7 +882,8 @@ func (s *Server) buildReportForStudent(db *gorm.DB, k Kelas, p ReportPeriod, stu
 		if err = json.Unmarshal([]byte(rec.Snapshot), &d); err != nil {
 			return d, rec, err
 		}
-		return d, rec, nil
+		err = d.Config.applySemesterDate(db, k.TahunAjaranID, p.Semester)
+		return d, rec, err
 	}
 	d.Class = k
 	d.Scope = p.ReportScope
@@ -1163,6 +1174,9 @@ func (s *Server) reportParent(c *fiber.Ctx) error {
 		if err := json.Unmarshal([]byte(rec.Snapshot), &d); err != nil {
 			return err
 		}
+		if err := d.Config.applySemesterDate(s.db, d.Scope.TahunAjaranID, d.Scope.Semester); err != nil {
+			return err
+		}
 		out = append(out, fiber.Map{"id": rec.ID, "version": rec.Version, "document": d})
 	}
 	return c.JSON(out)
@@ -1181,6 +1195,9 @@ func (s *Server) reportParentPrint(c *fiber.Ctx) error {
 	}
 	var period ReportPeriod
 	if err := s.db.Select("config").Limit(1).Find(&period, "id = ?", rec.PeriodID).Error; err != nil {
+		return err
+	}
+	if err := d.Config.applySemesterDate(s.db, d.Scope.TahunAjaranID, d.Scope.Semester); err != nil {
 		return err
 	}
 	order, err := s.reportPrintSubjectOrder(period)
