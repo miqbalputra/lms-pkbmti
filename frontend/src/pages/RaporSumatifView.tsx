@@ -1129,7 +1129,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-start gap-3">
                 <span className="rounded-lg bg-primary p-2.5 text-primary-foreground"><FileText aria-hidden="true" className="size-5" /></span>
-                <div><h3 id="report-class-print-title" className="text-lg font-bold">PDF satu rombel</h3>
+                <div><h3 id="report-class-print-title" className="text-lg font-bold">Cetak satu kelas</h3>
                   <p className="text-sm text-muted-foreground">{selectedClass ? `${classLabel(selectedClass)} · ` : ''}Semester {semester}</p>
                 </div>
               </div>
@@ -1143,6 +1143,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               </div>
               : classPrintIssues && classPrintIssues.length > 0 ? <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">
                 <p role="status" className="font-semibold">{classPrintComplete} dari {classPrintTotal} rapor lengkap</p>
+                <p>Pilih nama siswa untuk melihat isian yang kurang. Setelah menyimpan perbaikan, klik Periksa ulang.</p>
                 <details open><summary className="cursor-pointer font-medium">{classPrintIssues.length} siswa perlu melengkapi rapor</summary>
                 <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1">{classPrintIssues.map(student => <li key={student.studentId}>
                   <button type="button" className="min-h-8 text-primary underline underline-offset-4 disabled:opacity-60" disabled={busy} onClick={() => changeFilter(() => {
@@ -1151,21 +1152,39 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
                 </li>)}</ul>
                 </details>
               </div> : <p className="text-sm">Belum ada rapor untuk dicetak.</p>}
-            <div className="flex flex-wrap gap-2">
-              <Button disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF lengkap satu rombel</Button>
-              <Button variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('rapor', true, 0, true))}>Unduh PDF rapor satu rombel</Button>
-              <Button variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true))}><Printer aria-hidden="true" className="size-4" /> Cetak lengkap satu rombel</Button>
-              {canManage && !readOnly && !isArchived && <Button variant="outline" disabled={busy || hasChanges || !canPrintClass || !classHasDrafts} onClick={() => void run(finalizeClass)}>Finalkan rapor satu rombel</Button>}
+            {hasChanges && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Simpan perubahan sebelum mencetak atau mengunduh PDF.</p>}
+            <div className="grid gap-3 lg:grid-cols-2">
+              <section className="space-y-2 rounded-xl border bg-background p-4">
+                <h4 className="font-bold">Paket lengkap</h4>
+                <p className="text-sm text-muted-foreground">Sampul, identitas, dan rapor setiap siswa dalam satu PDF.</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button aria-label="Unduh PDF lengkap satu rombel" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF lengkap</Button>
+                  <Button aria-haspopup="dialog" variant="outline" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('lengkap', true))}><Printer aria-hidden="true" className="size-4" /> Pratinjau & cetak</Button>
+                </div>
+              </section>
+              <section className="space-y-2 rounded-xl border bg-background p-4">
+                <h4 className="font-bold">Rapor saja</h4>
+                <p className="text-sm text-muted-foreground">Pilih ini jika sampul dan identitas sudah dicetak.</p>
+                <Button aria-label="Unduh PDF rapor satu rombel" className="bg-sky-700 text-white hover:bg-sky-800" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('rapor', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF rapor</Button>
+              </section>
             </div>
             {isAdmin && !readOnly && <div className="space-y-2 border-t border-primary/20 pt-3">
               <h4 className="text-sm font-semibold">Dokumen terpisah</h4>
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('identitas', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF identitas semua peserta didik</Button>
-                <Button variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('cover', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF cover semua peserta didik</Button>
+                <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('identitas', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF identitas semua peserta didik</Button>
+                <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('cover', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF cover semua peserta didik</Button>
               </div>
             </div>}
+            {canManage && !readOnly && !isArchived && <details className="border-t pt-3 text-sm">
+              <summary className="cursor-pointer font-semibold">Finalisasi kelas (opsional untuk cetak)</summary>
+              <p className="my-2">Finalisasi mengunci rapor. Untuk mengubahnya kembali, buka revisi pada siswa terkait.</p>
+              <Button variant="outline" disabled={busy || hasChanges || !canPrintClass || !classHasDrafts} onClick={() => void run(finalizeClass)}>Finalkan rapor satu rombel</Button>
+            </details>}
           </Card>}
-          <Card id="report-student" tabIndex={-1} className="space-y-3 p-4"><Label>Peserta didik <span className="text-xs text-primary">Pilih untuk memeriksa rapor</span></Label><Select aria-label="Peserta didik rapor" value={studentId} disabled={busy || students.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setStudentId(value)) }}><option value="">Pilih siswa</option>{students.map(s => <option key={s.id} value={s.id}>{s.nama} · {statusNames[records.find(r => r.studentId === s.id)?.status || 'draft']}</option>)}</Select>
+          <Card id="report-student" tabIndex={-1} className="space-y-3 p-4">
+            <h3 className="text-lg font-bold">Cetak per siswa</h3>
+            <Label htmlFor="print-student">Pilih siswa untuk memeriksa rapor</Label>
+            <Select id="print-student" aria-label="Peserta didik rapor" value={studentId} disabled={busy || students.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setStudentId(value)) }}><option value="">Pilih siswa</option>{students.map(s => <option key={s.id} value={s.id}>{s.nama} · {statusNames[records.find(r => r.studentId === s.id)?.status || 'draft']}</option>)}</Select>
             {!students.length && <p className="text-sm text-muted-foreground">Belum ada peserta didik di rombel ini.</p>}
             {!!students.length && !studentId && <p className="text-sm text-muted-foreground">{canOpenRevision ? 'Pilih siswa untuk memeriksa rapor atau membuka revisi.' : 'Pilih siswa untuk melihat nilai, presensi, dan apa yang perlu dilengkapi.'}</p>}
             {doc?.student.id === studentId && canOpenRevision && finalStudent && (
@@ -1191,13 +1210,16 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
                 </div>
               </div>
             )}
+            {doc?.student.id === studentId && <ReportPrintChecklist issues={doc.issues || []} semester={semester} busy={busy} onIssue={openIssue} />}
+            {doc?.student.id === studentId && !docLoading && <p role="status" className="text-sm font-medium">
+              {hasChanges ? 'Simpan perubahan sebelum mencetak.' : doc.issues?.length ? 'Klik isian yang perlu diperbaiki pada ceklis untuk melengkapinya.' : 'Pilih dokumen untuk membuka pratinjau PDF. Cetak lengkap mencakup sampul, identitas, dan rapor.'}
+            </p>}
             <div className="flex flex-wrap gap-2">
               {studentId && students.some(student => student.id === studentId && student.kelasId === kelasId) && (
                 <Button variant="outline" aria-haspopup="dialog" disabled={busy || hasChanges} onClick={() => setIdentityId(studentId)}>Buka identitas A4</Button>
               )}
-              {doc?.student.id === studentId && reportPrintKinds.map(([kind, label]) => <Button key={kind} variant="outline" disabled={busy || hasChanges || docLoading || doc.issues?.length > 0} onClick={() => void run(() => showPDF(kind))}>Cetak {label}</Button>)}
+              {doc?.student.id === studentId && reportPrintKinds.map(([kind, label]) => <Button key={kind} variant={kind === 'rapor' ? 'default' : 'outline'} aria-haspopup="dialog" disabled={busy || hasChanges || docLoading || doc.issues?.length > 0} onClick={() => void run(() => showPDF(kind))}><Printer aria-hidden="true" className="size-4" /> Cetak {label}</Button>)}
             </div>
-            {doc?.student.id === studentId && <ReportPrintChecklist issues={doc.issues || []} semester={semester} busy={busy} onIssue={openIssue} />}
           </Card>
           {docLoading && <p role="status" className="rounded-lg border p-4">Memuat nilai dan deskripsi terbaru untuk pemeriksaan…</p>}
           {docError && <div role="alert" className="space-y-2 rounded-lg border border-red-300 p-4 text-sm"><p>{docError}</p><Button variant="outline" disabled={busy} onClick={() => void run(loadDocument)}>Muat ulang pemeriksaan</Button></div>}
@@ -1290,6 +1312,8 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
         setSuggestion(suggestionQueue[0] || null); setSuggestionQueue(rows => rows.slice(1))
       }}>Terapkan pada draf</Button><Button variant="outline" onClick={() => { setSuggestion(null); setSuggestionQueue([]) }}>Batal</Button></div>
     </Card></div>}
-    {previewURL && <div role="dialog" aria-modal="true" aria-label="Pratinjau cetak rapor" className="fixed inset-0 z-50 flex flex-col bg-background p-4"><div className="mb-3 flex items-center gap-3"><strong>Pratinjau PDF</strong><a href={previewURL} download={previewName} className="underline">Unduh PDF</a><Button className="ml-auto" variant="outline" onClick={() => setPreviewURL('')}>Tutup</Button></div><iframe title="PDF rapor" src={previewURL} className="w-full flex-1 rounded-lg border" /></div>}
+    {previewURL && <div role="dialog" aria-modal="true" aria-label="Pratinjau cetak rapor" className="fixed inset-0 z-50 flex flex-col bg-background p-4"><div className="mb-3 flex flex-wrap items-center gap-3">
+      <div className="mr-auto"><strong>Pratinjau PDF</strong><p className="text-sm text-muted-foreground">Gunakan ikon printer di pratinjau atau unduh PDF untuk dicetak.</p></div>
+      <a href={previewURL} download={previewName} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-primary-foreground"><Download className="size-4" aria-hidden="true" /> Unduh PDF</a><Button className="ml-auto" variant="outline" onClick={() => setPreviewURL('')}>Tutup</Button></div><iframe title="PDF rapor" src={previewURL} className="w-full flex-1 rounded-lg border" /></div>}
   </div>
 }
