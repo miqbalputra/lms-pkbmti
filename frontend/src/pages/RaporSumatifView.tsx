@@ -1125,6 +1125,35 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       </>}
       {tab === 'rapor' && <>
         {!canManage && !readOnly ? <p>Pengisian nilai tersedia pada tab Nilai & deskripsi. Pemeriksaan rapor dilakukan wali kelas atau admin.</p> : <>
+          {students.length > 0 && <section aria-label="Panduan cetak rapor" className="rounded-xl border bg-background p-4">
+            <h3 className="mb-3 font-bold">Cara mencetak rapor</h3>
+            <ol className="grid gap-4 text-sm md:grid-cols-3 md:gap-6">
+              <li className="flex gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-sky-100 text-sky-800"><FileText aria-hidden="true" className="size-5" /></span>
+                <div>
+                  <p className="font-semibold">1. Pilih cakupan cetak</p>
+                  <div className="flex flex-wrap gap-x-3 text-primary">
+                    <button type="button" className="min-h-9 font-medium underline underline-offset-4" onClick={() => setFocusTarget('report-class-print')}>Satu kelas</button>
+                    <button type="button" className="min-h-9 font-medium underline underline-offset-4" onClick={() => setFocusTarget('report-student')}>Per siswa</button>
+                  </div>
+                </div>
+              </li>
+              <li className="flex gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800"><CheckCircle2 aria-hidden="true" className="size-5" /></span>
+                <div>
+                  <p className="font-semibold">2. Cek kelengkapan</p>
+                  <p className="mt-1 text-muted-foreground">Jika ada yang kurang, pilih nama siswa. Ikuti ceklis, lalu simpan perbaikan.</p>
+                </div>
+              </li>
+              <li className="flex gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-800"><Printer aria-hidden="true" className="size-5" /></span>
+                <div>
+                  <p className="font-semibold">3. Unduh atau cetak PDF</p>
+                  <p className="mt-1 text-muted-foreground">Pilih dokumen, lalu cetak dari pratinjau atau file PDF. Rapor bisa dicetak sebelum finalisasi.</p>
+                </div>
+              </li>
+            </ol>
+          </section>}
           {students.length > 0 && <Card id="report-class-print" tabIndex={-1} aria-labelledby="report-class-print-title" className="space-y-4 border-primary/35 bg-primary/5 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-start gap-3">
