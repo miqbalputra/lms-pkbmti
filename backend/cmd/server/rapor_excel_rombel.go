@@ -96,8 +96,8 @@ func reportClassExcelRecords(db *gorm.DB, p ReportPeriod) (map[string]ReportReco
 }
 
 func reportClassExcelAttendance(cfg ReportConfig, details ReportDetails) *ReportAttendanceCounts {
-	if reportAttendanceMode(cfg) == "manual" || details.AttendanceFromExcel {
-		return details.ManualAttendance
+	if reportAttendanceMode(cfg) == "excel" {
+		return details.excelCounts()
 	}
 	return nil
 }
@@ -261,8 +261,12 @@ func (s *Server) writeReportClassExcelWorkbook(f *excelize.File, k Kelas, manife
 	if _, err := f.NewSheet(reportExcelAttendanceSheet); err != nil {
 		return err
 	}
+	hint := "Kosongkan sheet ini. Untuk mengisi presensi, minta admin memilih Template Excel lalu unduh ulang."
+	if manifest.AttendanceMode == "excel" {
+		hint = "Isi Sakit, Izin, dan Alpa sekaligus (0–366 hari, total maks. 366). Baris kosong mempertahankan rekap. Rekap historis tidak ditampilkan."
+	}
 	if err := writeReportExcelTable(f, reportExcelAttendanceSheet, k, manifest.Scope, "Rekap presensi rapor",
-		"Isi Sakit, Izin, dan Alpa sekaligus (0–366 hari, total maks. 366). Baris kosong mempertahankan rekap. Rekap historis tidak ditampilkan.",
+		hint,
 		reportExcelAttendanceHeaders, attendance, func(i int) []any {
 			if counts := manifest.Details[attendance[i].ID].Attendance; counts != nil {
 				return []any{counts.Sakit, counts.Izin, counts.Alpa}
@@ -502,11 +506,15 @@ func (s *Server) applyReportClassExcel(k Kelas, manifest reportClassExcelManifes
 				if current.HistoricalAttendance != nil {
 					return fiber.NewError(409, change.AttendanceCell+": rekap presensi historis tetap dipertahankan.")
 				}
-				if manifest.AttendanceMode != reportAttendanceMode(cfg) || !reportExcelAttendanceEqual(reportClassExcelAttendance(cfg, current), base.Attendance) {
+				if manifest.AttendanceMode != "excel" || reportAttendanceMode(cfg) != "excel" {
+					return fiber.NewError(409, change.AttendanceCell+": pilih Template Excel di Presensi rapor lalu unduh ulang template. Untuk mengimpor nilai saja, kosongkan isian presensi.")
+				}
+				if !reportExcelAttendanceEqual(reportClassExcelAttendance(cfg, current), base.Attendance) {
 					return fiber.NewError(409, change.AttendanceCell+": "+reportClassExcelStale)
 				}
-				current.ManualAttendance = change.Attendance
-				current.AttendanceFromExcel = reportAttendanceMode(cfg) == "automatic"
+				current.ManualAttendance = current.manualCounts()
+				current.ExcelAttendance = change.Attendance
+				current.AttendanceFromExcel = false
 				result.Attendance++
 			}
 			if extrasChanged {

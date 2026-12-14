@@ -16,26 +16,45 @@ type ReportAttendanceCounts struct {
 }
 
 func reportAttendanceMode(cfg ReportConfig) string {
-	if cfg.AttendanceMode == "manual" {
-		return "manual"
+	if cfg.AttendanceMode == "manual" || cfg.AttendanceMode == "excel" {
+		return cfg.AttendanceMode
 	}
 	return "automatic"
+}
+
+// Older imports stored Excel counts in the manual field with a source flag.
+func (d ReportDetails) excelCounts() *ReportAttendanceCounts {
+	if d.AttendanceFromExcel {
+		return d.ManualAttendance
+	}
+	return d.ExcelAttendance
+}
+
+func (d ReportDetails) manualCounts() *ReportAttendanceCounts {
+	if d.AttendanceFromExcel {
+		return nil
+	}
+	return d.ManualAttendance
 }
 
 func (s *Server) reportResolveAttendance(db *gorm.DB, k Kelas, p ReportPeriod, studentID string, cfg ReportConfig, details ReportDetails) (ReportAttendance, string, error) {
 	if details.HistoricalAttendance != nil {
 		return *details.HistoricalAttendance, "historical", nil
 	}
-	if reportAttendanceMode(cfg) == "manual" {
+	mode := reportAttendanceMode(cfg)
+	if mode == "automatic" && !cfg.AttendanceSourceSelected && details.AttendanceFromExcel && details.ManualAttendance != nil {
+		mode = "excel"
+	}
+	if mode != "automatic" {
+		counts := details.manualCounts()
+		if mode == "excel" {
+			counts = details.excelCounts()
+		}
 		result := ReportAttendance{Conflicts: []string{}}
-		if counts := details.ManualAttendance; counts != nil {
+		if counts != nil {
 			result.Sakit, result.Izin, result.Alpa = counts.Sakit, counts.Izin, counts.Alpa
 		}
-		return result, "manual", nil
-	}
-	if details.AttendanceFromExcel && details.ManualAttendance != nil {
-		counts := details.ManualAttendance
-		return ReportAttendance{Sakit: counts.Sakit, Izin: counts.Izin, Alpa: counts.Alpa, Conflicts: []string{}}, "excel", nil
+		return result, mode, nil
 	}
 	result, err := s.reportAttendance(db, k, p, studentID)
 	return result, "automatic", err
@@ -53,27 +72,52 @@ func (s *Server) reportSaveAttendanceMode(c *fiber.Ctx) error {
 		Revision int    `json:"revision"`
 		Mode     string `json:"mode"`
 	}
-	if c.BodyParser(&in) != nil || (in.Mode != "manual" && in.Mode != "automatic") {
-		return fiber.NewError(400, "Pilih sumber presensi otomatis atau manual")
+	if c.BodyParser(&in) != nil || (in.Mode != "excel" && in.Mode != "manual" && in.Mode != "automatic") {
+		return fiber.NewError(400, "Pilih sumber presensi aplikasi, Excel, atau manual")
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		if e := reportLock(tx, &p, in.Revision); e != nil {
-			return e
-		}
-		if e := reportUnlocked(tx, p.ID, ""); e != nil {
-			return e
-		}
-		cfg := map[string]json.RawMessage{}
-		if p.Config != "" {
-			if e := json.Unmarshal([]byte(p.Config), &cfg); e != nil {
+		// Lock both periods in the same order, including when the admin starts in Genap.
+		for _, semester := range []string{"Ganjil", "Genap"} {
+			current, expected := p, in.Revision
+			if semester != p.Semester {
+				var archived int64
+				if e := tx.Model(&Semester{}).Where("tahun_ajaran_id = ? AND nama_semester = ? AND is_archived = ?", p.TahunAjaranID, semester, true).Count(&archived).Error; e != nil {
+					return e
+				}
+				if archived > 0 {
+					continue
+				}
+				scope := p.ReportScope
+				scope.Semester = semester
+				other, e := reportReadPeriod(tx, scope)
+				if e != nil {
+					return e
+				}
+				current, expected = other, other.Revision
+			}
+			if e := reportLock(tx, &current, expected); e != nil {
 				return e
 			}
+			cfg := map[string]json.RawMessage{}
+			if current.Config != "" {
+				if e := json.Unmarshal([]byte(current.Config), &cfg); e != nil {
+					return e
+				}
+			}
+			if cfg == nil {
+				cfg = map[string]json.RawMessage{}
+			}
+			cfg["attendanceSourceSelected"] = json.RawMessage("true")
+			cfg["attendanceMode"] = json.RawMessage(reportJSON(in.Mode))
+			current.Config = reportJSON(cfg)
+			if e := tx.Model(&current).Update("config", current.Config).Error; e != nil {
+				return e
+			}
+			if semester == p.Semester {
+				p = current
+			}
 		}
-		if cfg == nil {
-			cfg = map[string]json.RawMessage{}
-		}
-		cfg["attendanceMode"] = json.RawMessage(reportJSON(in.Mode))
-		return tx.Model(&p).Update("config", reportJSON(cfg)).Error
+		return nil
 	})
 	if err != nil {
 		return err
@@ -85,6 +129,7 @@ func (s *Server) reportSaveAttendanceMode(c *fiber.Ctx) error {
 type reportAttendanceRow struct {
 	StudentID  string                  `json:"studentId"`
 	Status     string                  `json:"status"`
+	Missing    bool                    `json:"missing,omitempty"`
 	Source     string                  `json:"source"`
 	Attendance ReportAttendance        `json:"attendance"`
 	Manual     *ReportAttendanceCounts `json:"manual"`
@@ -118,6 +163,7 @@ func (s *Server) reportAttendanceGrid(c *fiber.Ctx) error {
 	for _, rec := range records {
 		byStudent[rec.StudentID] = rec
 	}
+	mode := reportAttendanceMode(cfg)
 	rows := []reportAttendanceRow{}
 	for _, student := range roster {
 		rec := byStudent[student.ID]
@@ -134,10 +180,16 @@ func (s *Server) reportAttendanceGrid(c *fiber.Ctx) error {
 		} else {
 			var details ReportDetails
 			reportDecode(rec.Details, &details)
-			row.Manual = details.ManualAttendance
+			row.Manual = details.manualCounts()
 			row.Attendance, row.Source, err = s.reportResolveAttendance(s.db, k, p, student.ID, cfg, details)
 			if err != nil {
 				return err
+			}
+			if row.Source == "excel" {
+				row.Missing = details.excelCounts() == nil
+				if mode == "automatic" {
+					mode = "legacy"
+				}
 			}
 		}
 		rows = append(rows, row)
@@ -147,7 +199,7 @@ func (s *Server) reportAttendanceGrid(c *fiber.Ctx) error {
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	return c.JSON(fiber.Map{"period": p, "mode": reportAttendanceMode(cfg), "rows": rows, "readOnly": !k.TahunAjaran.IsAktif || semester.IsArchived})
+	return c.JSON(fiber.Map{"period": p, "mode": mode, "classConfigured": cfg.AttendanceSourceSelected, "rows": rows, "readOnly": !k.TahunAjaran.IsAktif || semester.IsArchived})
 }
 
 func (s *Server) reportSaveAttendance(c *fiber.Ctx) error {
@@ -199,7 +251,7 @@ func (s *Server) reportSaveAttendance(c *fiber.Ctx) error {
 			return e
 		}
 		if reportAttendanceMode(cfg) != "manual" {
-			return fiber.NewError(409, "Admin belum mengaktifkan rekap presensi manual untuk kelas dan semester ini")
+			return fiber.NewError(409, "Admin belum mengaktifkan rekap presensi manual untuk kelas ini")
 		}
 		for _, row := range in.Rows {
 			if e = reportUnlocked(tx, p.ID, row.StudentID); e != nil {
@@ -215,6 +267,7 @@ func (s *Server) reportSaveAttendance(c *fiber.Ctx) error {
 			if details.HistoricalAttendance != nil {
 				return fiber.NewError(409, "Rekap historis hasil impor tetap dipertahankan")
 			}
+			details.ExcelAttendance = details.excelCounts()
 			details.ManualAttendance = &ReportAttendanceCounts{Sakit: *row.Sakit, Izin: *row.Izin, Alpa: *row.Alpa}
 			details.AttendanceFromExcel = false
 			rec.PeriodID, rec.StudentID, rec.Status, rec.Details = p.ID, row.StudentID, "draft", reportJSON(details)

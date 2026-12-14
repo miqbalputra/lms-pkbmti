@@ -150,6 +150,12 @@ func TestReportClassExcelRoundTrip(t *testing.T) {
 		return result.Document
 	}
 
+	inactive := download()
+	set(inactive, reportExcelAttendanceSheet, "D9", 1)
+	set(inactive, reportExcelAttendanceSheet, "E9", 0)
+	set(inactive, reportExcelAttendanceSheet, "F9", 0)
+	upload(inactive, waliToken, qs, 409)
+	call("PUT", path+"/attendance-mode"+qs, admin, fiber.Map{"revision": period().Revision, "mode": "excel"}, 200)
 	f := download()
 	tabs := f.GetSheetList()
 	if len(tabs) != 5 || !slices.Equal(tabs[2:], []string{reportExcelAttendanceSheet, reportExcelExtrasSheet, reportExcelMetadata}) {
@@ -181,8 +187,8 @@ func TestReportClassExcelRoundTrip(t *testing.T) {
 		t.Fatalf("missing attendance error location: %s", out)
 	}
 	set(f, reportExcelAttendanceSheet, "E10", "")
-	if p := period(); p.ID != "" {
-		t.Fatalf("invalid upload created a period: %+v", p)
+	if p := period(); p.Revision != 1 {
+		t.Fatalf("invalid upload changed the period: %+v", p)
 	}
 	var result reportClassExcelResult
 	if err := json.Unmarshal(upload(f, waliToken, qs, 200), &result); err != nil {
@@ -192,7 +198,7 @@ func TestReportClassExcelRoundTrip(t *testing.T) {
 		t.Fatalf("incorrect import totals: %+v", result)
 	}
 	p := period()
-	if p.Revision != 1 || p.CPExcelLock != "" {
+	if p.Revision != 2 || p.CPExcelLock != "" {
 		t.Fatalf("import should make one revision with no admin CP lock: %+v", p)
 	}
 	doc := document(0)
@@ -225,6 +231,19 @@ func TestReportClassExcelRoundTrip(t *testing.T) {
 		t.Fatalf("failed upload changed data: %+v", current)
 	}
 
+	switchMode := func(mode string) {
+		call("PUT", path+"/attendance-mode"+qs, admin, fiber.Map{"revision": period().Revision, "mode": mode}, 200)
+	}
+	switchMode("automatic")
+	if d := document(0); d.AttendanceSource != "automatic" || d.Attendance.Sakit != 0 {
+		t.Fatal("Excel overrode application attendance")
+	}
+	switchMode("manual")
+	call("PUT", path+"/attendance"+qs, admin, fiber.Map{"revision": period().Revision, "rows": []fiber.Map{{"studentId": students[0].ID, "sakit": 7, "izin": 1, "alpa": 0}}}, 200)
+	switchMode("excel")
+	if d := document(0); d.Attendance.Sakit != 3 || d.Details.ManualAttendance.Sakit != 7 {
+		t.Fatal("manual and Excel counts were mixed")
+	}
 	stale := download()
 	newCP := mathCP.CPs
 	newCP[0].Label = "Membandingkan bilangan"

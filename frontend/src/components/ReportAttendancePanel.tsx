@@ -9,11 +9,23 @@ import { Label } from './ui/label'
 import { Select } from './ui/select'
 
 type Counts = { sakit: number; izin: number; alpa: number }
-type Row = { studentId: string; status: string; source: string; attendance: Counts & { conflicts: string[] }; manual: Counts | null }
-type Grid = { period: { revision: number }; mode: string; rows: Row[]; readOnly: boolean }
+type Row = { studentId: string; status: string; source: string; missing?: boolean; attendance: Counts & { conflicts: string[] }; manual: Counts | null }
+type Grid = { period: { revision: number }; mode: string; classConfigured: boolean; rows: Row[]; readOnly: boolean }
 type Draft = Record<keyof Counts, string>
 const fields = [['sakit', 'Sakit'], ['izin', 'Izin'], ['alpa', 'Alpa']] as const
 const sourceLabels: Record<string, string> = { automatic: 'Otomatis dari presensi', manual: 'Rekap manual', historical: 'Rekap impor Excel', excel: 'Rekap dari template rapor', frozen: 'Rapor final / terbit' }
+const modeLabels: Record<string, string> = {
+  automatic: 'Otomatis dari presensi aplikasi',
+  excel: 'Template Excel rombel',
+  manual: 'Manual (input langsung)',
+  legacy: 'Pengaturan lama (aplikasi dan Excel)',
+}
+const modeHints: Record<string, string> = {
+  automatic: 'Rapor menghitung ketidakhadiran dari presensi harian aplikasi. Kosongkan tab Presensi di template Excel.',
+  excel: 'Wali kelas mengunduh template baru di Nilai & deskripsi, mengisi tab Presensi, lalu mengunggahnya kembali. Isi 0 jika nihil. Rekap yang belum diisi menghalangi finalisasi.',
+  manual: 'Isi jumlah hari Sakit, Izin, dan Alpa di tabel ini. Isi 0 jika nihil. Hanya baris yang diubah yang disimpan.',
+  legacy: 'Rekap Excel lama masih dipakai untuk siswa yang sudah diimpor. Siswa lainnya memakai presensi aplikasi. Setelah admin memilih sumber baru, mode campuran ini tidak tersedia lagi.',
+}
 const attendanceValidation = 'Lengkapi Sakit, Izin, dan Alpa dengan bilangan bulat 0–366 hari. Isi 0 jika nihil; total maksimal 366 hari.'
 export type ReportAttendanceActions = { save: () => Promise<void>; discard: () => Promise<void> }
 
@@ -23,8 +35,8 @@ function attendanceCounts(draft: Draft): Counts | null {
   return { sakit: values[0], izin: values[1], alpa: values[2] }
 }
 
-export function ReportAttendancePanel({ token, qs, students, isAdmin, canEdit, setDirty, setParentBusy, onSaved, actionsRef }: {
-  token: string; qs: string; students: { id: string; nama: string; nis: string }[]
+export function ReportAttendancePanel({ token, qs, classNameLabel, semester, students, isAdmin, canEdit, setDirty, setParentBusy, onSaved, actionsRef }: {
+  token: string; qs: string; classNameLabel: string; semester: string; students: { id: string; nama: string; nis: string }[]
   isAdmin: boolean; canEdit: boolean; setDirty: (dirty: boolean) => void; setParentBusy: (busy: boolean) => void; onSaved: (kind: 'manual' | 'automatic') => Promise<void>
   actionsRef: RefObject<ReportAttendanceActions | null>
 }) {
@@ -51,7 +63,7 @@ export function ReportAttendancePanel({ token, qs, students, isAdmin, canEdit, s
     return counts ? [{ studentId, ...counts }] : []
   })
   const incompleteRows = Object.keys(drafts).length > readyRows.length
-  const saveMode = isAdmin && modeChanged && !hasFinal && !hasDrafts
+  const saveMode = isAdmin && modeChanged && !hasDrafts
   useReportAutosave(writable && !busy && !saveError && (saveMode || !modeChanged && readyRows.length > 0),
     saveMode ? mode : drafts, () => save(saveMode, true))
   useEffect(() => {
@@ -101,7 +113,7 @@ export function ReportAttendancePanel({ token, qs, students, isAdmin, canEdit, s
       }
       await onSaved(kind)
       setSaved(kind)
-      if (!automatic) toast.success(changeMode ? 'Sumber presensi rapor tersimpan untuk kelas dan semester ini.' : 'Rekap presensi tersimpan dan digunakan pada rapor.')
+      if (!automatic) toast.success(changeMode ? 'Sumber presensi rapor tersimpan untuk kelas ini.' : 'Rekap presensi tersimpan dan digunakan pada rapor.')
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : 'Penyimpanan gagal. Isian tetap ada.')
       throw e
@@ -124,21 +136,28 @@ export function ReportAttendancePanel({ token, qs, students, isAdmin, canEdit, s
   return <div className="space-y-4">
     <Card className="space-y-4 p-4">
       <div><h3 className="text-lg font-bold">Presensi untuk rapor</h3><p className="text-sm text-muted-foreground">Satu rekap untuk satu siswa dalam semester yang dipilih. Jumlah di bawah digunakan pada bagian ketidakhadiran rapor.</p></div>
-      <ol className="grid gap-3 text-sm sm:grid-cols-3">
-        {['Admin memilih sumber rekap kelas.', 'Wali kelas menyalin jumlah hari dari catatan kertas.', 'Rekap disimpan otomatis. Periksa rapor sebelum finalisasi.'].map((step, i) => <li key={step} className="flex items-start gap-2 rounded-lg bg-muted/50 p-3"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary text-primary-foreground">{i + 1}</span><span>{step}</span></li>)}
-      </ol>
       {isAdmin ? <div className="space-y-2 rounded-lg border p-3">
-        <Label htmlFor="report-attendance-mode">Sumber presensi kelas dan semester ini</Label>
-        <div className="flex flex-wrap items-center gap-2"><Select id="report-attendance-mode" aria-label="Sumber presensi rapor" className="sm:max-w-md" value={mode} disabled={!writable || busy || hasDrafts || hasFinal} onChange={e => { setMode(e.target.value); setDirty(e.target.value !== grid.mode); setSaveError('') }}><option value="automatic">Otomatis dari presensi aplikasi</option><option value="manual">Rekap manual dari catatan kertas</option></Select><Button variant="outline" disabled={!writable || busy || hasDrafts || hasFinal || !modeChanged} onClick={() => submit(true)}>Simpan sumber presensi</Button></div>
-        <p className="text-xs text-muted-foreground">Pengaturan hanya berlaku untuk kelas dan semester yang dipilih. Mengganti sumber tidak menghapus presensi harian atau rekap manual yang sudah disimpan.</p>
-        {hasFinal && <p className="text-sm text-amber-700">Sumber dikunci karena sudah ada rapor final / terbit.</p>}
-      </div> : <p className="rounded-lg bg-muted/50 p-3 text-sm">Sumber kelas: <strong>{grid.mode === 'manual' ? 'Rekap manual dari catatan kertas' : 'Otomatis dari presensi aplikasi'}</strong>. Pengaturan sumber dilakukan admin.</p>}
+        <Label htmlFor="report-attendance-mode">Sumber presensi untuk {classNameLabel}</Label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select id="report-attendance-mode" aria-label="Sumber presensi rapor" className="sm:max-w-md" value={mode}
+            disabled={!writable || busy || hasDrafts}
+            onChange={e => { setMode(e.target.value); setDirty(e.target.value !== grid.mode); setSaveError('') }}>
+            {grid.mode === 'legacy' && <option disabled value="legacy">{modeLabels.legacy}</option>}
+            {['automatic', 'excel', 'manual'].map(key => <option key={key} value={key}>{modeLabels[key]}</option>)}
+          </Select>
+          <Button variant="outline" disabled={!writable || busy || hasDrafts || mode === 'legacy' || (!modeChanged && grid.classConfigured)} onClick={() => submit(true)}>Simpan sumber presensi</Button>
+        </div>
+        <p className="text-xs text-muted-foreground">Satu sumber untuk Ganjil dan Genap. Rekap dihitung terpisah tiap semester. Semester arsip tidak berubah.</p>
+        {hasFinal && <p className="text-sm text-primary">Perubahan hanya berlaku untuk rapor yang masih bisa diedit. Rapor final dan terbit tetap sama.</p>}
+      </div> : <p className="rounded-lg bg-muted/50 p-3 text-sm">Sumber presensi {classNameLabel}: <strong>{modeLabels[grid.mode]}</strong>. Pengaturan sumber dilakukan admin.</p>}
+      {isAdmin && writable && !grid.classConfigured && !modeChanged && mode !== 'legacy' && <p className="text-sm text-muted-foreground">Sumber belum ditetapkan untuk seluruh kelas. Simpan untuk menerapkan pilihan ini pada kedua semester yang belum diarsipkan.</p>}
       {saveError ? <p role="alert" className="text-sm text-destructive">Presensi belum tersimpan. {saveError}</p>
         : writable && <p role="status" className="text-sm text-muted-foreground">{busy ? 'Menyimpan presensi…' : modeChanged ? 'Pilihan sumber akan disimpan otomatis.' : incompleteRows ? 'Lengkapi Sakit, Izin, dan Alpa. Isi 0 jika nihil.' : hasDrafts ? 'Menunggu simpan otomatis…' : saved === 'automatic' ? 'Presensi tersimpan otomatis.' : saved ? 'Presensi tersimpan.' : ''}</p>}
       {grid.readOnly && <p className="text-sm text-amber-700">Tahun ajaran atau semester ini sudah diarsipkan. Rekap hanya dapat dilihat.</p>}
-      {grid.mode === 'manual' ? <p className="text-sm">Isi jumlah <strong>hari</strong> Sakit, Izin, dan Alpa. Tulis <strong>0</strong> jika tidak ada; kolom kosong berarti belum diisi. Hanya baris yang Anda ubah yang akan disimpan.</p> : <p className="text-sm">Rapor menggunakan rekap dari presensi aplikasi per hari atau isian wali kelas dari template rapor.</p>}
+      <p className="text-sm">{modeHints[mode]}</p>
     </Card>
     <Card className="overflow-auto p-3">
+      <h4 className="mb-3 font-semibold">{classNameLabel} · Semester {semester}</h4>
       <table className="w-full text-sm" aria-label="Rekap presensi rapor"><thead><tr><th className="min-w-44 p-2 text-left">Peserta didik</th>{fields.map(([key, label]) => <th key={key} className="min-w-24 p-2">{label} (hari)</th>)}<th className="min-w-44 p-2 text-left">Keterangan</th></tr></thead><tbody>{grid.rows.map(row => {
         const student = students.find(s => s.id === row.studentId)
         const editable = writable && grid.mode === 'manual' && row.source === 'manual' && !['final', 'published'].includes(row.status)
@@ -149,10 +168,10 @@ export function ReportAttendancePanel({ token, qs, students, isAdmin, canEdit, s
           const next = { ...latestDrafts.current, [row.studentId]: { ...current, [key]: e.target.value } }
           latestDrafts.current = next
           setDrafts(next); setDirty(true); setSaveError('')
-        }} /> : <span className="block text-center">{row.source === 'manual' && !row.manual ? '—' : row.attendance[key]}</span>}</td>)}<td className="space-y-1 p-2"><p>{sourceLabels[row.source] || row.source}</p>{row.source === 'manual' && !row.manual && !draft && <p className="text-xs text-amber-700">Belum diisi</p>}{draft && <p className="text-xs text-amber-700">Perubahan belum disimpan</p>}{row.attendance.conflicts?.length > 0 && <p className="text-xs text-red-700">Konflik status pada tanggal yang sama. Periksa presensi harian.</p>}</td></tr>
+        }} /> : <span className="block text-center">{(row.missing || row.source === 'manual' && !row.manual) ? '—' : row.attendance[key]}</span>}</td>)}<td className="space-y-1 p-2"><p>{sourceLabels[row.source] || row.source}</p>{(row.missing || row.source === 'manual' && !row.manual) && !draft && <p className="text-xs text-amber-700">Belum diisi</p>}{draft && <p className="text-xs text-amber-700">Perubahan belum disimpan</p>}{row.attendance.conflicts?.length > 0 && <p className="text-xs text-red-700">Konflik status pada tanggal yang sama. Periksa presensi harian.</p>}</td></tr>
       })}</tbody></table>
       {grid.rows.length === 0 && <p className="p-3 text-sm">Belum ada peserta didik pada kelas ini.</p>}
     </Card>
-    {writable && grid.mode === 'manual' && <div className="flex flex-wrap items-center gap-3"><Button disabled={busy || modeChanged || !hasDrafts} onClick={() => submit(false)}>Simpan rekap presensi</Button><span className="text-xs text-muted-foreground">Rapor final / terbit dan rekap hasil impor dikunci untuk menjaga data lama.</span></div>}
+    {writable && grid.mode === 'manual' && <div className="flex flex-wrap items-center gap-3"><Button disabled={busy || modeChanged || !hasDrafts} onClick={() => submit(false)}>Simpan rekap presensi</Button><span className="text-xs text-muted-foreground">Rapor final / terbit dan rekap historis dikunci untuk menjaga data lama.</span></div>}
   </div>
 }

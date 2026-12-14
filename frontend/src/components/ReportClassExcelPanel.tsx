@@ -58,7 +58,7 @@ export function ReportClassExcelPanel({ qs, token, disabled, onBusy, onImported 
 
   return <Card className="space-y-3 p-4" aria-labelledby="report-class-excel-title">
     <h3 id="report-class-excel-title" className="font-semibold">Template rapor satu rombel</h3>
-    <p className="text-sm text-muted-foreground">Satu file Excel berisi tab untuk setiap mata pelajaran, presensi, dan ekstrakurikuler. Unduhan tersedia setelah CP semua mapel lengkap.</p>
+    <p className="text-sm text-muted-foreground">Satu file Excel berisi tab untuk setiap mata pelajaran, presensi, dan ekstrakurikuler. Isi tab Presensi hanya jika admin memilih Template Excel untuk kelas ini. Unduhan tersedia setelah CP semua mapel lengkap.</p>
     <Button variant="outline" disabled={disabled} onClick={() => void download()}>Unduh Template Excel Input Rapor</Button>
     <div className="flex flex-wrap items-end gap-2">
       <div className="space-y-1">

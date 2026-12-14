@@ -90,22 +90,23 @@ type ReportSubjectConfig struct {
 	gradeScale ReportGradeScale
 }
 type ReportConfig struct {
-	GlobalDate         bool                  `json:"globalDate,omitempty"`
-	Subjects           []ReportSubjectConfig `json:"subjects"`
-	Program            string                `json:"program"`
-	Phase              string                `json:"phase"`
-	City               string                `json:"city"`
-	Date               string                `json:"date"`
-	Principal          string                `json:"principal"`
-	PrincipalNIP       string                `json:"principalNip"`
-	Teacher            string                `json:"teacher"`
-	TeacherNIP         string                `json:"teacherNip"`
-	PrincipalSignature string                `json:"principalSignature,omitempty"`
-	ExtrasEnabled      *bool                 `json:"extrasEnabled,omitempty"`
-	ExtraActivities    []string              `json:"extraActivities,omitempty"`
-	AttendanceMode     string                `json:"attendanceMode,omitempty"`
-	MathGradeScale     *ReportGradeScale     `json:"mathGradeScale,omitempty"`
-	OtherGradeScale    *ReportGradeScale     `json:"otherGradeScale,omitempty"`
+	GlobalDate               bool                  `json:"globalDate,omitempty"`
+	Subjects                 []ReportSubjectConfig `json:"subjects"`
+	Program                  string                `json:"program"`
+	Phase                    string                `json:"phase"`
+	City                     string                `json:"city"`
+	Date                     string                `json:"date"`
+	Principal                string                `json:"principal"`
+	PrincipalNIP             string                `json:"principalNip"`
+	Teacher                  string                `json:"teacher"`
+	TeacherNIP               string                `json:"teacherNip"`
+	PrincipalSignature       string                `json:"principalSignature,omitempty"`
+	ExtrasEnabled            *bool                 `json:"extrasEnabled,omitempty"`
+	ExtraActivities          []string              `json:"extraActivities,omitempty"`
+	AttendanceSourceSelected bool                  `json:"attendanceSourceSelected,omitempty"`
+	AttendanceMode           string                `json:"attendanceMode,omitempty"`
+	MathGradeScale           *ReportGradeScale     `json:"mathGradeScale,omitempty"`
+	OtherGradeScale          *ReportGradeScale     `json:"otherGradeScale,omitempty"`
 }
 type ReportExtra struct {
 	Name        string `json:"name"`
@@ -125,6 +126,7 @@ type ReportDetails struct {
 	Extras               []ReportExtra           `json:"extras"`
 	HistoricalAttendance *ReportAttendance       `json:"historicalAttendance,omitempty"`
 	ManualAttendance     *ReportAttendanceCounts `json:"manualAttendance,omitempty"`
+	ExcelAttendance      *ReportAttendanceCounts `json:"excelAttendance,omitempty"`
 	AttendanceFromExcel  bool                    `json:"attendanceFromExcel,omitempty"`
 	Identity             map[string]string       `json:"identity,omitempty"`
 }
@@ -538,6 +540,7 @@ func (s *Server) reportSaveConfig(c *fiber.Ctx) error {
 			in.Config.Date = previous.Date
 		}
 		in.Config.AttendanceMode = previous.AttendanceMode
+		in.Config.AttendanceSourceSelected = previous.AttendanceSourceSelected
 		scales := p.effectiveGradeScales(previous)
 		if (in.Config.MathGradeScale != nil && *in.Config.MathGradeScale != scales.Math) || (in.Config.OtherGradeScale != nil && *in.Config.OtherGradeScale != scales.Other) {
 			if c.Locals("role") != "admin" {
@@ -959,7 +962,10 @@ func (s *Server) buildReportForStudent(db *gorm.DB, k Kelas, p ReportPeriod, stu
 	if err != nil {
 		return d, rec, err
 	}
-	if d.AttendanceSource == "manual" && d.Details.ManualAttendance == nil {
+	if d.AttendanceSource == "excel" && d.Details.excelCounts() == nil {
+		d.Issues = append(d.Issues, "Lengkapi rekap presensi dari template Excel rombel (isi 0 jika nihil)")
+	}
+	if d.AttendanceSource == "manual" && d.Details.manualCounts() == nil {
 		d.Issues = append(d.Issues, "Lengkapi rekap presensi manual: Sakit, Izin, dan Alpa (isi 0 jika nihil)")
 	}
 	if len(d.Attendance.Conflicts) > 0 {
@@ -1076,6 +1082,7 @@ func (s *Server) reportSaveDetails(c *fiber.Ctx) error {
 		}
 		in.Details.HistoricalAttendance = prev.HistoricalAttendance
 		// A note/identity save, including from older clients, must not erase the recap.
+		in.Details.ExcelAttendance = prev.ExcelAttendance
 		in.Details.ManualAttendance = prev.ManualAttendance
 		in.Details.AttendanceFromExcel = prev.AttendanceFromExcel
 		rec.Details = reportJSON(in.Details)

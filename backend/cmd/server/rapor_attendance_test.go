@@ -63,7 +63,7 @@ func TestReportManualAttendanceFlowAndPreservation(t *testing.T) {
 	save([]fiber.Map{counts(students[0].ID, 4, 2, 0)}, 0, 409)
 	mode("manual", 200)
 	var storedConfig map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(p.Config), &storedConfig); err != nil || len(storedConfig) != 1 {
+	if err := json.Unmarshal([]byte(p.Config), &storedConfig); err != nil || len(storedConfig) != 2 || string(storedConfig["attendanceSourceSelected"]) != "true" {
 		t.Fatal("enabling manual recap must only add its setting", p.Config)
 	}
 	doc, _, err := s.buildReport(s.db, k, p, students[0].ID)
@@ -129,7 +129,17 @@ func TestReportManualAttendanceFlowAndPreservation(t *testing.T) {
 	s.db.Save(&rec)
 	revision := ReportRevision{RecordID: rec.ID, Version: 1, Snapshot: rec.Snapshot}
 	s.db.Create(&revision)
-	mode("automatic", 409)
+	mode("automatic", 200)
+	mode("excel", 200)
+	json.Unmarshal(call("GET", "attendance", admin, nil, 200), &grid)
+	if grid.Rows[0].Source != "frozen" || grid.Rows[0].Attendance.Sakit != 4 || grid.Rows[1].Source != "excel" || !grid.Rows[1].Missing {
+		t.Fatal("source change did not isolate drafts", grid)
+	}
+	other, _, _ = s.buildReport(s.db, k, p, students[1].ID)
+	if !strings.Contains(strings.Join(other.Issues, " "), "template Excel") {
+		t.Fatal("missing Excel recap must block finalization")
+	}
+	mode("manual", 200)
 	save([]fiber.Map{counts(students[0].ID, 8, 0, 0)}, p.Revision, 409)
 	// The first writable row must roll back when a later row is final.
 	save([]fiber.Map{counts(students[1].ID, 9, 0, 0), counts(students[0].ID, 8, 0, 0)}, p.Revision, 409)
@@ -148,16 +158,59 @@ func TestReportManualAttendanceFlowAndPreservation(t *testing.T) {
 	if unchanged.Snapshot != rec.Snapshot || oldRevision.Snapshot != rec.Snapshot || daily != originalDaily {
 		t.Fatal("historical data changed")
 	}
-	// A different semester retains its automatic default.
+	// The class shares its source across semesters, but counts remain separate.
 	res, e := makeRequest(app, "GET", "/api/rapor-sumatif/attendance?kelasId="+k.ID+"&semester=Genap", admin, nil, "")
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer res.Body.Close()
-	var next struct{ Mode string }
+	var next struct {
+		Mode string
+		Rows []reportAttendanceRow
+	}
 	json.NewDecoder(res.Body).Decode(&next)
-	if next.Mode != "automatic" {
-		t.Fatal("setting leaked into another semester")
+	if next.Mode != "manual" || len(next.Rows) == 0 || next.Rows[0].Manual != nil {
+		t.Fatal("class source or semester counts incorrect")
+	}
+}
+
+func TestReportAttendanceClassScope(t *testing.T) {
+	s, app, admin, k, _, _ := reportFixture(t)
+	other := Kelas{Jenjang: k.Jenjang, NamaRombel: "S", PokjarID: k.PokjarID, TahunAjaranID: k.TahunAjaranID}
+	if err := s.db.Create(&other).Error; err != nil {
+		t.Fatal(err)
+	}
+	read := func(id, semester string) ReportPeriod {
+		t.Helper()
+		p, err := reportReadPeriod(s.db, ReportScope{id, k.TahunAjaranID, semester})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	set := func(mode string) {
+		t.Helper()
+		res, err := makeRequest(app, "PUT", "/api/rapor-sumatif/attendance-mode?kelasId="+k.ID+"&semester=Genap", admin, fiber.Map{"mode": mode, "revision": read(k.ID, "Genap").Revision}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			t.Fatal(res.StatusCode)
+		}
+	}
+	set("excel")
+	old := read(k.ID, "Ganjil")
+	if !strings.Contains(old.Config, "excel") || read(other.ID, "Ganjil").ID != "" || read(other.ID, "Genap").ID != "" {
+		t.Fatal("incorrect class scope")
+	}
+	result := s.db.Model(&Semester{}).Where("tahun_ajaran_id = ? AND nama_semester = ?", k.TahunAjaranID, "Ganjil").Update("is_archived", true)
+	if result.Error != nil || result.RowsAffected != 1 {
+		t.Fatal("archive fixture", result.Error)
+	}
+	set("manual")
+	if after := read(k.ID, "Ganjil"); after.Config != old.Config || after.Revision != old.Revision || !strings.Contains(read(k.ID, "Genap").Config, "manual") {
+		t.Fatal("archived semester changed or active semester not updated")
 	}
 }
 
