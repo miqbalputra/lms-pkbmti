@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Download, FileText, LoaderCircle, LockKeyhole, Pencil, Printer, RefreshCw, RotateCcw, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
+import { ReportClassOverview } from '../components/ReportClassOverview'
 import { Button } from '../components/ui/button'
 import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
@@ -94,7 +95,7 @@ function NarrativeActions({ label, disabled = false, disableAI, disableDefault, 
       : aiHint && !disabled && <p className="text-xs text-muted-foreground">{aiHint}</p>}
   </div>
 }
-type Config = { globalDate?: boolean; subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string; mathGradeScale: ReportGradeScale; otherGradeScale: ReportGradeScale }
+type Config = { globalDate?: boolean; subjects: Subject[]; program: string; phase: string; city: string; date: string; teacher: string; teacherNip: string; principal: string; principalNip: string; principalSignature?: string; extrasEnabled?: boolean; extraActivities?: string[]; attendanceMode?: string; attendanceSourceSelected?: boolean; mathGradeScale: ReportGradeScale; otherGradeScale: ReportGradeScale }
 type Period = { id: string; revision: number }
 type PeriodState = { period: Period; config: Config; students: Student[]; records: RecordRow[]; promotionRules: PromotionRules; semesterArchived: boolean; configLocked: boolean; canManage: boolean; canInput: string[]; canViewGrid?: string[]; excel?: ReportExcelState }
 type PromotionRules = { completion: boolean; nextClass: string; validGrade: boolean }
@@ -187,6 +188,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const [promotionRules, setPromotionRules] = useState<PromotionRules | null>(null)
   const [promotionEdited, setPromotionEdited] = useState(false)
   const [tab, setTab] = useState(nilaiOnly ? 'nilai' : 'rapor')
+  const inHomeroom = useRef(false)
   const activeTabRef = useRef(tab)
   activeTabRef.current = tab
   const [busy, setBusy] = useState(false)
@@ -246,7 +248,10 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const documentController = useRef<AbortController | null>(null)
   const qs = new URLSearchParams({ kelasId, semester, tahunAjaranId: year }).toString()
   const printCheckKey = `${qs}&revision=${period.revision}&retry=${printCheckRetry}`
-  const checkClassPrint = tab === 'rapor' && !!config && (canManage || readOnly) && students.length > 0
+  const wali = !!config && canManage && !isAdmin && !readOnly && !nilaiOnly
+  const extraTab = wali && tab === 'pelengkap'
+  const documentOpen = tab === 'rapor' || extraTab
+  const checkClassPrint = (tab === 'rapor' || tab === 'ringkasan') && !!config && (canManage || readOnly) && students.length > 0
   const classPrintCheck = printReadiness?.key === printCheckKey ? printReadiness : undefined
   const classPrintIssues = classPrintCheck?.students?.filter(student => student.issues?.length)
   const classPrintTotal = classPrintCheck?.students?.length ?? 0
@@ -307,13 +312,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const scoresOpen = tab === 'nilai'
   const formValidation = !dirty ? '' : scoresOpen && scores.some(score => !validScore(score.value))
     ? 'Nilai harus berupa angka 0–100.'
-    : tab === 'rapor' && !validActivityNames(details.extras.map(extra => extra.name))
+    : documentOpen && !validActivityNames(details.extras.map(extra => extra.name))
       ? 'Isi nama ekstrakurikuler. Setiap nama harus berbeda.'
       : tab === 'pengaturan' && !settingsLocked && config && (!config.subjects.every(subject => subject.name.trim()) || !validActivityNames(config.extraActivities || []))
         ? 'Lengkapi nama mapel dan kegiatan. Nama kegiatan harus berbeda.' : ''
   const canSaveForm = dirty && !formValidation && (
     scoresOpen && canWrite && !gridLoading && !gridError && !gridConflicts.length && cps.length > 0 ||
-    tab === 'rapor' && canManage && !!doc && !locked(studentId) ||
+    documentOpen && canManage && !!doc && !locked(studentId) ||
     tab === 'pengaturan' && canManage && !!config && !settingsLocked
   )
   const aiValidation = aiDirty && (ai.model.length > 100 || /[\s?#\\]/.test(ai.model) || ai.provider !== 'compatible' && ai.model.includes('/'))
@@ -378,13 +383,17 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   }
   useEffect(() => {
     const current = ++generation.current
-    setConfig(null); setDoc(null); resetGrid(); setMapelId(''); setStudentId(''); setDirty(false); setImportData(null); setLedger([])
+    setFocusTarget(''); setConfig(null); setDoc(null); resetGrid(); setMapelId(''); setStudentId(''); setDirty(false); setImportData(null); setLedger([])
     setPromotionRules(null); setPromotionEdited(false)
     setSemesterArchived(false); setPeriodConfigLocked(false); setSaved(false); setSaveError(''); setPeriodError('')
-    if (!kelasId) return
+    if (!kelasId) { inHomeroom.current = false; return }
     void request('/rapor-sumatif/period?' + qs, tokenRef.current).then(data => {
       if (current !== generation.current) return
       applyPeriod(data)
+      // Start on the overview, then keep the current task when switching classes.
+      const homeroom = data.canManage && !isAdmin && !readOnly && !nilaiOnly
+      if (homeroom && !inHomeroom.current) setTab(current => current === 'cp' ? current : 'ringkasan')
+      inHomeroom.current = homeroom
     }).catch(e => { if (current === generation.current) setPeriodError(e.message) })
   }, [kelasId, semester, year, periodRetry]) // eslint-disable-line react-hooks/exhaustive-deps -- token refresh must not erase unsaved inputs
 
@@ -452,7 +461,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   }
   useEffect(() => {
     setDoc(null); setRecord(null); setDocError(''); setDocLoading(false)
-    if (tab === 'rapor') void loadDocument().catch(() => undefined)
+    if (documentOpen) void loadDocument().catch(() => undefined)
     return cancelDocumentRequest
   }, [studentId, qs, canManage, readOnly, tab]) // eslint-disable-line react-hooks/exhaustive-deps -- refresh on entry, not access-token rotation
 
@@ -520,7 +529,17 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     if (!nextTab || nextTab === tab) show()
     else leave(show)
   }
-  function openIssue(issue: string) {
+  function reviewStudent(id: string) {
+    changeFilter(() => { setStudentId(id); setTab('rapor'); setFocusTarget('report-print-checklist') })
+  }
+  function openIssue(issue: string, id = studentId) {
+    const fromSummary = tab === 'ringkasan'
+    if (fromSummary) setStudentId(id)
+    const dataTab = wali ? 'pelengkap' : 'rapor'
+    if (wali && !isArchived && issue.startsWith('Lengkapi rekap presensi dari template')) {
+      goTo('nilai', 'report-class-excel')
+      return
+    }
     if (issue.startsWith('Admin perlu mengunci ulang CP')) {
       goTo('nilai', 'report-excel')
       return
@@ -533,19 +552,22 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     if (issue.startsWith('Konflik presensi')) { leave(() => navigate('/presensi')); return }
     if (issue.startsWith('Lengkapi tanggal dan nama penandatangan')) { goTo('pengaturan', !config?.date ? 'report-config-date' : !config.teacher ? 'report-config-teacher' : semester === 'Genap' && !config.principal ? 'report-config-principal' : 'report-config'); return }
     if (issue.startsWith('Lengkapi rekap presensi')) { goTo('presensi', 'report-attendance'); return }
-    if (issue.startsWith('Lengkapi keputusan')) { goTo('rapor', 'report-promotion'); return }
-    if (issue.startsWith('Catatan wali')) { goTo('rapor', 'report-note'); return }
-    if (issue.startsWith('Lengkapi nama dan keterangan ekstrakurikuler')) { goTo('rapor', 'report-extras'); return }
+    if (issue.startsWith('Lengkapi keputusan')) { goTo(dataTab, 'report-promotion'); return }
+    if (issue.startsWith('Catatan wali')) { goTo(dataTab, 'report-note'); return }
+    if (issue.startsWith('Lengkapi nama dan keterangan ekstrakurikuler')) { goTo(dataTab, 'report-extras'); return }
     const subjectName = issue.slice(0, issue.lastIndexOf(': '))
-    const subject = doc?.subjects.find(m => m.name === subjectName)
+    const subject = (fromSummary ? config?.subjects : doc?.subjects)?.find(m => m.name === subjectName)
     if (subject) {
       if (!canViewGrid.includes(subject.mapelId)) {
         if (isAdmin) leave(() => navigate('/kelas-mapel'))
         else toast.info('Mapel ini belum terdaftar untuk rombel tersebut. Minta admin memeriksa Mapel per Kelas.')
         return
       }
-      leave(() => { setMapelId(subject.mapelId); setTab('nilai'); setFocusTarget('report-cp') })
-    }
+      leave(() => {
+        if (wali) { resetGrid(); setGridLoading(true) }
+        setMapelId(subject.mapelId); setTab('nilai'); setFocusTarget(wali ? scoreRowId(id) : 'report-cp')
+      })
+    } else if (fromSummary) reviewStudent(id)
   }
   async function saveDetails(version: number) {
     const next: Period = await request('/rapor-sumatif/document/' + studentId + '?' + qs, token, 'PUT', { revision: period.revision, updatePromotion: promotionEdited, details: { note: details.note, promotion: details.promotion, nextClass: details.nextClass, extras: details.extras } })
@@ -583,7 +605,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       if (section !== 'ai' && (dirty || gradeScalesOpen && section === 'form')) {
         if (formValidation) throw new Error(formValidation)
         if (tab === 'nilai') { await saveGrid(version); if (!automatic) toast.success('Nilai dan deskripsi tersimpan.') }
-        else if (tab === 'rapor') { await saveDetails(version); if (!automatic) toast.success('Catatan tersimpan') }
+        else if (documentOpen) { await saveDetails(version); if (!automatic) toast.success('Catatan tersimpan') }
         else if (tab === 'pengaturan') { await saveConfig(version); if (!automatic) toast.success('Pengaturan rapor tersimpan') }
         else if (gradeScalesOpen && gradeScalesActions.current) {
           const updated = await gradeScalesActions.current.save()
@@ -607,7 +629,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   async function discardCurrent() {
     if (dirty) {
       if (tab === 'nilai') await loadGrid()
-      else if (tab === 'rapor') await loadDocument()
+      else if (documentOpen) await loadDocument()
       else if (tab === 'pengaturan') await refreshPeriod()
       else if (tab === 'rentang') gradeScalesActions.current?.discard()
       else if (tab === 'presensi') await attendanceActions.current?.discard()
@@ -879,6 +901,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
 
   function openRevision(id: string, source: 'nilai' | 'rapor') {
     if (!canOpenRevision || busy || hasChanges || !locked(id)) return
+    if (canManage && !isAdmin) {
+      const name = students.find(student => student.id === id)?.nama || 'siswa ini'
+      const message = records.find(row => row.studentId === id)?.status === 'published'
+        ? 'Orang tua tidak dapat membuka rapor ini sampai Anda memfinalkan dan menerbitkannya kembali.'
+        : 'Rapor kembali menjadi draf dan perlu difinalkan lagi setelah diperbaiki.'
+      if (!window.confirm(`Buka revisi rapor ${name}?\n\n${message}`)) return
+    }
     void run(async () => {
       let next: Period
       try {
@@ -942,10 +971,14 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
         </Button>}
       </div>
     </div>
-    {!nilaiOnly && <p className="rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">Peserta didik berstatus pindah disembunyikan dari daftar rapor. Nilai, presensi, dan riwayatnya tetap tersimpan.</p>}
+    {!nilaiOnly && !wali && <p className="rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">Peserta didik berstatus pindah disembunyikan dari daftar rapor. Nilai, presensi, dan riwayatnya tetap tersimpan.</p>}
     {gradeCPOpen ? <ReportGradeCPPanel token={token} initialGrade={activeReportYear ? cpPokjarGrade || selectedClass?.jenjang : undefined} initialSubject={activeReportYear && cpEntry !== 'other-subject' ? mapelId : undefined} initialSemester={semester} initialPokjar={activeReportYear ? cpPokjarId : undefined} initialRombel={activeReportYear ? cpRombelId : undefined} entry={cpEntry} busy={busy} actionsRef={gradeCPActions} setBusy={setBusy} setDirty={setDirty} leave={leave} /> : <>
     {!aiSettingsOpen && <>
-    {!gradeScalesOpen && <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />}
+    {!gradeScalesOpen && (wali ? <details className="text-sm">
+      <summary className="cursor-pointer font-semibold text-primary">Panduan pengisian dan cetak</summary>
+      <p className="my-2">Isi nilai dan periksa presensi. Buka Data pelengkap untuk catatan, ekstrakurikuler, dan keputusan akhir tahun. Siswa yang pindah tidak ditampilkan. Riwayatnya tetap tersimpan.</p>
+      <ReportWorkflowGuide current={tab === 'ringkasan' ? '' : currentStep} ready canReview canScore={!isArchived && writableSubjects.length > 0} readOnly={isArchived} busy={busy} onStep={goTo} />
+    </details> : <ReportWorkflowGuide current={currentStep} ready={!!config} canReview={!!config && canReview} canScore={!readOnly && !isArchived && (!config || writableSubjects.length > 0)} readOnly={readOnly || isArchived} busy={busy} onStep={goTo} />)}
     {aiProgress && <div className="flex items-center gap-3 rounded-lg border p-3 text-sm" role="status">Membuat saran AI: {aiProgress.done}/{aiProgress.total} siswa<Button variant="outline" onClick={() => aiController.current?.abort()}>Hentikan</Button></div>}
     <Card id="report-scope" tabIndex={-1} className="grid gap-3 p-4 sm:grid-cols-3">
       <div><Label>Tahun ajaran <span className="text-xs text-primary">Wajib</span></Label><Select aria-label="Tahun ajaran rapor" aria-required="true" value={year} disabled={busy || classesLoading} onChange={e => { const value = e.target.value; changeFilter(() => { setYear(value); setKelasId('') }) }}><option value="">Pilih tahun</option>{years.map(y => <option key={y.id} value={y.id}>{y.namaTahunAjaran}{y.isAktif ? '' : ' (arsip)'}</option>)}</Select></div>
@@ -958,14 +991,15 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     {kelasId && !config && !periodError && <p role="status" className="text-sm text-muted-foreground">Memuat pengaturan dan data rombel…</p>}
     {periodError && <p role="alert" className="text-sm text-destructive">{periodError} <Button variant="outline" size="sm" onClick={() => setPeriodRetry(v => v + 1)}>Muat ulang periode</Button></p>}
     {(config || canEditGradeScales) && <div className="flex flex-wrap gap-2" role="tablist" aria-label="Bagian rapor">{[
+      ...(wali ? [['ringkasan', 'Ringkasan']] : []),
       ...(config || gradeScalesOpen ? [['nilai', 'Nilai & deskripsi']] : []),
-      ...(config && canReview ? [['rapor', 'Pemeriksaan & cetak'], ['presensi', 'Presensi rapor'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : []),
+      ...(wali ? [['presensi', 'Presensi rapor'], ['pelengkap', 'Data pelengkap'], ['rapor', 'Pemeriksaan & cetak'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : config && canReview ? [['rapor', 'Pemeriksaan & cetak'], ['presensi', 'Presensi rapor'], ['leger', 'Leger'], ['pengaturan', 'Pengaturan']] : []),
       ...(canEditGradeScales ? [['rentang', 'Rentang nilai']] : []),
       ...(config && isAdmin && !readOnly ? [['impor', 'Impor workbook']] : []),
-    ].map(([id, label]) => <Button key={id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>}
+    ].map(([id, label]) => <Button key={id} aria-pressed={tab === id} variant={tab === id ? 'default' : 'outline'} disabled={busy} onClick={() => { if (id !== tab) leave(() => setTab(id)) }}>{label}</Button>)}</div>}
     </>}
     {(config || gradeScalesOpen || aiSettingsOpen) && <>
-      <div role="status" aria-live="polite" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm ${hasChanges ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-primary/20 bg-primary/5'}`}><strong>{saveStatus}</strong>{hasChanges && !aiSettingsOpen && <Button size="sm" disabled={busy || gridConflicts.length > 0} onClick={() => void saveCurrent().catch(() => {})}>Simpan perubahan</Button>}</div>
+      {(!wali || tab !== 'ringkasan') && <div role="status" aria-live="polite" className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-sm ${hasChanges ? 'border-amber-300 bg-amber-50 text-amber-950' : 'border-primary/20 bg-primary/5'}`}><strong>{saveStatus}</strong>{hasChanges && !aiSettingsOpen && <Button size="sm" disabled={busy || gridConflicts.length > 0} onClick={() => void saveCurrent().catch(() => {})}>Simpan perubahan</Button>}</div>}
       {saveError && <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{saveError}</p>}
       {!aiSettingsOpen && isArchived && <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950">{semesterArchived ? 'Semester ini sudah diarsipkan.' : 'Tahun ajaran ini sudah diarsipkan.'} Nilai, CP, catatan, dan pengaturan hanya dapat dilihat. Admin dapat mengimpor data historis melalui pratinjau.</p>}
     </>}
@@ -998,7 +1032,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       busy={busy} disabled={isArchived} dirty={dirty} setDirty={value => { setDirty(value); setSaveError('') }} actionsRef={gradeScalesActions}
       onSave={() => void saveCurrent(false, 'form').catch(() => {})} />}
     {!aiSettingsOpen && config && <>
-      {tab === 'presensi' && (canManage || readOnly) && <div id="report-attendance" tabIndex={-1}><ReportAttendancePanel key={qs} classNameLabel={selectedClass ? classLabel(selectedClass) : 'kelas ini'} semester={semester} actionsRef={attendanceActions} token={token} qs={qs} students={students} isAdmin={isAdmin} canEdit={canManage && !readOnly && !isArchived} setDirty={setDirty} setParentBusy={setBusy} onSaved={async kind => { invalidateReport(); await refreshPeriod().catch(() => undefined); setSaveError(''); setSaved(kind) }} /></div>}
+      {wali && tab === 'ringkasan' && <ReportClassOverview key={qs}
+        title={`${selectedClass ? classLabel(selectedClass) : 'Rapor kelas'} · Semester ${semester}`}
+        checks={students.length ? classPrintCheck?.students : []} error={classPrintCheck?.error}
+        groups={reportCheckGroups} busy={busy} archived={isArchived}
+        retry={() => setPrintCheckRetry(value => value + 1)} review={reviewStudent} openIssue={openIssue}
+        print={() => goTo('rapor', 'report-class-print')} />}
+      {tab === 'presensi' && (canManage || readOnly) && <div id="report-attendance" tabIndex={-1}><ReportAttendancePanel key={qs} selectedStudent={wali && studentId ? studentId : undefined} classNameLabel={selectedClass ? classLabel(selectedClass) : 'kelas ini'} semester={semester} actionsRef={attendanceActions} token={token} qs={qs} students={students} isAdmin={isAdmin} canEdit={canManage && !readOnly && !isArchived} setDirty={setDirty} setParentBusy={setBusy} onSaved={async kind => { invalidateReport(); await refreshPeriod().catch(() => undefined); setSaveError(''); setSaved(kind) }} /></div>}
       {tab === 'nilai' && <>
         {!!gridConflicts.length && <Card id="report-grid-conflicts" tabIndex={-1} className="space-y-3 border-amber-300 bg-amber-50 p-4 text-amber-950">
           <h3 className="font-semibold">Periksa perubahan saat menyimpan</h3>
@@ -1013,7 +1053,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             </div>
           </li>)}</ul>
         </Card>}
-        {canManage && !isAdmin && !readOnly && !isArchived && <ReportClassExcelPanel key={qs} qs={qs} token={token}
+        {canManage && !isAdmin && !readOnly && !isArchived && <ReportClassExcelPanel key={qs} attendanceMode={config.attendanceMode} sourceSelected={config.attendanceSourceSelected} qs={qs} token={token}
           disabled={busy || hasChanges} onBusy={setBusy} onImported={afterClassExcelImport} />}
         <Card id="report-cp" tabIndex={-1} className="space-y-3 p-4"><Label>Mata pelajaran <span className="text-xs text-primary">Wajib</span></Label>
           <Select id="report-mapel" aria-label="Mata pelajaran rapor" aria-required="true" value={mapelId} disabled={busy || writableSubjects.length + viewableSubjects.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setMapelId(value)) }}>
@@ -1061,7 +1101,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             {canUseAI && canWrite && !isArchived && !gridLoading && !gridError && <Button variant="outline" disabled={busy || dirty || scores.every(score => score.value === null)} onClick={() => void run(suggestClass)}>Bantu AI satu kelas</Button>}
           </>}
         </Card>
-        {excel && <ReportExcelPanel key={qs + '&' + mapelId} state={excel} isAdmin={isAdmin} readOnly={readOnly} archived={isArchived}
+        {excel && <ReportExcelPanel singleSubject={wali} key={qs + '&' + mapelId} state={excel} isAdmin={isAdmin} readOnly={readOnly} archived={isArchived}
           canWrite={canWrite} subject={config.subjects.find(subject => subject.mapelId === mapelId)?.name} disabled={busy || hasChanges}
           onLock={setExcelLock} onCheck={checkExcelStatus}
           onDownload={downloadExcelTemplate} onUpload={uploadExcelTemplate} />}
@@ -1130,9 +1170,9 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           {!canManage && canWrite && saved && !dirty && writableSubjects.length > 1 && <Button variant="outline" disabled={busy} onClick={() => goTo('nilai', 'report-mapel')}>Pilih mapel lain</Button>}
         </Card>}
       </>}
-      {tab === 'rapor' && <>
+      {documentOpen && <>
         {!canManage && !readOnly ? <p>Pengisian nilai tersedia pada tab Nilai & deskripsi. Pemeriksaan rapor dilakukan wali kelas atau admin.</p> : <>
-          {students.length > 0 && <section aria-label="Panduan cetak rapor" className="rounded-xl border bg-background p-4">
+          {!wali && students.length > 0 && <section aria-label="Panduan cetak rapor" className="rounded-xl border bg-background p-4">
             <h3 className="mb-3 font-bold">Cara mencetak rapor</h3>
             <ol className="grid gap-4 text-sm md:grid-cols-3 md:gap-6">
               <li className="flex gap-3">
@@ -1161,7 +1201,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               </li>
             </ol>
           </section>}
-          {students.length > 0 && <Card id="report-class-print" tabIndex={-1} aria-labelledby="report-class-print-title" className="space-y-4 border-primary/35 bg-primary/5 p-4 sm:p-5">
+          {!extraTab && students.length > 0 && <Card id="report-class-print" tabIndex={-1} aria-labelledby="report-class-print-title" className="space-y-4 border-primary/35 bg-primary/5 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex items-start gap-3">
                 <span className="rounded-lg bg-primary p-2.5 text-primary-foreground"><FileText aria-hidden="true" className="size-5" /></span>
@@ -1206,6 +1246,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             </div>
             {canManage && !readOnly && <div className="space-y-2 border-t border-primary/20 pt-3">
               <h4 className="text-sm font-semibold">Dokumen terpisah</h4>
+              {wali && <p className="text-sm text-muted-foreground">Bisa diunduh meskipun nilai belum lengkap.</p>}
               <div className="flex flex-wrap gap-2">
                 <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('identitas', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF identitas semua peserta didik</Button>
                 <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('cover', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF cover semua peserta didik</Button>
@@ -1215,13 +1256,14 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
             </div>}
             {canManage && !readOnly && !isArchived && <details className="border-t pt-3 text-sm">
               <summary className="cursor-pointer font-semibold">Finalisasi kelas (opsional untuk cetak)</summary>
-              <p className="my-2">Finalisasi mengunci rapor. Untuk mengubahnya kembali, buka revisi pada siswa terkait.</p>
+              <p className="my-2">Finalisasi mengunci rapor. {wali && "Agar orang tua bisa melihatnya, pilih siswa di bawah lalu klik Terbitkan untuk orang tua. "}Untuk mengubahnya kembali, buka revisi pada siswa terkait.</p>
               <Button variant="outline" disabled={busy || hasChanges || !canPrintClass || !classHasDrafts} onClick={() => void run(finalizeClass)}>Finalkan rapor satu rombel</Button>
             </details>}
           </Card>}
           <Card id="report-student" tabIndex={-1} className="space-y-3 p-4">
-            <h3 className="text-lg font-bold">Cetak per siswa</h3>
-            <Label htmlFor="print-student">Pilih siswa untuk memeriksa rapor</Label>
+            <h3 className="text-lg font-bold">{extraTab ? 'Data pelengkap per siswa' : 'Cetak per siswa'}</h3>
+            {extraTab && <p className="text-sm text-muted-foreground">Catatan wali kelas bersifat opsional. Isi ekstrakurikuler jika diikuti.{semester === 'Genap' && ' Keputusan kenaikan atau kelulusan wajib diisi.'} {!isArchived && 'Perubahan tersimpan otomatis.'}</p>}
+            <Label htmlFor="print-student">{extraTab ? 'Pilih siswa untuk melihat data pelengkap' : 'Pilih siswa untuk memeriksa rapor'}</Label>
             <Select id="print-student" aria-label="Peserta didik rapor" value={studentId} disabled={busy || students.length === 0} onChange={e => { const value = e.target.value; changeFilter(() => setStudentId(value)) }}><option value="">Pilih siswa</option>{students.map(s => <option key={s.id} value={s.id}>{s.nama} · {statusNames[records.find(r => r.studentId === s.id)?.status || 'draft']}</option>)}</Select>
             {!students.length && <p className="text-sm text-muted-foreground">Belum ada peserta didik di rombel ini.</p>}
             {!!students.length && !studentId && <p className="text-sm text-muted-foreground">{canOpenRevision ? 'Pilih siswa untuk memeriksa rapor atau membuka revisi.' : 'Pilih siswa untuk melihat nilai, presensi, dan apa yang perlu dilengkapi.'}</p>}
@@ -1230,7 +1272,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
                 <div className="flex items-start gap-2">
                   <LockKeyhole className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                   <div><p className="font-semibold">Akses edit terkunci</p>
-                    <p className="text-sm">Klik Revisi untuk langsung membuka akses edit nilai dan data rapor siswa ini.</p>
+                    <p className="text-sm">{wali ? 'Pilih Revisi nilai atau data, lalu konfirmasi untuk membuka akses edit.' : 'Klik Revisi untuk langsung membuka akses edit nilai dan data rapor siswa ini.'}</p>
                     {reportStatus === 'published' && <p className="mt-1 text-sm">Rapor ini perlu diterbitkan ulang agar bisa dilihat orang tua setelah revisi.</p>}
                   </div>
                 </div>
@@ -1244,10 +1286,11 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
                 <p className="flex items-center gap-2 font-semibold"><CheckCircle2 className="size-4" aria-hidden="true" /> Akses edit sudah terbuka</p>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => editStudentScores(studentId)}>Edit nilai</Button>
-                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => goTo('rapor', 'report-note')}>Edit data rapor</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => goTo(wali ? 'pelengkap' : 'rapor', 'report-note')}>Edit data rapor</Button>
                 </div>
               </div>
             )}
+            {!extraTab && <>
             {doc?.student.id === studentId && <ReportPrintChecklist issues={doc.issues || []} semester={semester} busy={busy} onIssue={openIssue} />}
             {doc?.student.id === studentId && !docLoading && <p role="status" className="text-sm font-medium">
               {hasChanges ? 'Simpan perubahan sebelum mencetak.' : doc.issues?.length ? 'Klik isian yang perlu diperbaiki pada ceklis untuk melengkapinya.' : 'Pilih dokumen untuk membuka pratinjau PDF. Cetak lengkap mencakup sampul, identitas, dan rapor.'}
@@ -1258,10 +1301,12 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               )}
               {doc?.student.id === studentId && reportPrintKinds.map(([kind, label]) => <Button key={kind} variant={kind === 'rapor' ? 'default' : 'outline'} aria-haspopup="dialog" disabled={busy || hasChanges || docLoading || doc.issues?.length > 0} onClick={() => void run(() => showPDF(kind))}><Printer aria-hidden="true" className="size-4" /> Cetak {label}</Button>)}
             </div>
+            </>}
           </Card>
           {docLoading && <p role="status" className="rounded-lg border p-4">Memuat nilai dan deskripsi terbaru untuk pemeriksaan…</p>}
           {docError && <div role="alert" className="space-y-2 rounded-lg border border-red-300 p-4 text-sm"><p>{docError}</p><Button variant="outline" disabled={busy} onClick={() => void run(loadDocument)}>Muat ulang pemeriksaan</Button></div>}
           {doc && <Card className="space-y-4 p-4"><div><h3 className="font-bold">{doc.student.nama}</h3><p className="mt-1 text-sm font-semibold text-primary">{statusLabels[reportStatus] || 'Draf'}</p>{record && record.version > 0 && <details className="mt-2"><summary className="cursor-pointer text-sm">Riwayat versi final · Versi {record.version}</summary><div className="mt-2 flex flex-wrap gap-2">{Array.from({ length: record.version }, (_, i) => <Button key={i} variant="outline" size="sm" disabled={busy || dirty} onClick={() => void run(() => showPDF('rapor', false, i + 1))}>Lihat versi {i + 1}</Button>)}</div></details>}</div>
+            {!extraTab && <>
             <table className="w-full text-sm"><thead><tr><th className="text-left">Mata pelajaran</th><th>Nilai</th><th className="text-left">Capaian kompetensi</th></tr></thead><tbody>{doc.subjects.map(m => <tr key={m.mapelId} className="border-t"><td className="p-2">{m.name}</td><td className="p-2 text-center">{m.score ?? '—'}{!finalStudent && !m.complete && <div className="whitespace-nowrap text-xs text-amber-700">{m.cpCount ? `${m.filledCpCount ?? 0} dari ${m.cpCount} CP terisi` : 'CP belum lengkap'}</div>}</td><td className="space-y-2 p-2">
               {(['strength', 'growth'] as const).filter(field => !!m[field]).map(field => <div key={field} className="space-y-1">
                 <p>{m[field]}</p>
@@ -1270,9 +1315,13 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
               </div>)}
               {m.stale && <p className="text-amber-700">Perlu ditinjau</p>}
             </td></tr>)}</tbody></table>
-            <p className="text-sm">Ketidakhadiran: Sakit {doc.attendance.sakit} hari · Izin {doc.attendance.izin} hari · Tanpa keterangan {doc.attendance.alpa} hari</p>
+            {wali && doc.issues?.some(issue => issue.startsWith('Lengkapi rekap presensi'))
+              ? <p className="text-sm text-amber-800">Ketidakhadiran belum diisi. Lengkapi presensi melalui ceklis di atas.</p>
+              : <p className="text-sm">Ketidakhadiran: Sakit {doc.attendance.sakit} hari · Izin {doc.attendance.izin} hari · Tanpa keterangan {doc.attendance.alpa} hari</p>}
             <p className="text-xs text-muted-foreground">Sumber presensi: {['final', 'published'].includes(record?.status || '') ? 'versi rapor yang sudah dibekukan' : doc.attendanceSource === 'manual' ? 'rekap manual' : doc.attendanceSource === 'historical' ? 'rekap historis hasil impor Excel' : doc.attendanceSource === 'excel' ? 'rekap dari template rapor' : 'otomatis dari presensi aplikasi'}. {doc.attendanceSource === 'manual' && canManage && !locked(studentId) && <Button size="sm" variant="outline" disabled={busy || dirty} onClick={() => setTab('presensi')}>Isi / periksa rekap presensi</Button>}</p>
-            <fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || locked(studentId)} className="space-y-3"><Label htmlFor="report-note">Catatan wali kelas <span className="text-xs text-muted-foreground">Opsional</span></Label><textarea id="report-note" aria-label="Catatan wali kelas" className={textClass} value={details.note} onChange={e => { setDetails({ ...details, note: e.target.value }); markEdited() }} />
+            {wali && <Button variant="outline" disabled={busy} onClick={() => goTo('pelengkap', 'report-student')}>Lihat catatan dan ekstrakurikuler{semester === 'Genap' && ' serta keputusan'}</Button>}
+            </>}
+            {(!wali || extraTab) && <fieldset disabled={readOnly || !canManage || inputsBusy || isArchived || locked(studentId)} className="space-y-3"><Label htmlFor="report-note">Catatan wali kelas <span className="text-xs text-muted-foreground">Opsional</span></Label><textarea id="report-note" aria-label="Catatan wali kelas" className={textClass} value={details.note} onChange={e => { setDetails({ ...details, note: e.target.value }); markEdited() }} />
               {semester === 'Genap' && promotionRules && <div id="report-promotion" tabIndex={-1} className="space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-4">
                 <div><Label>{promotionRules.completion ? 'Keputusan kelulusan' : 'Keputusan kenaikan'} <span className="text-xs text-primary">Wajib</span></Label><Select aria-required="true" aria-label={promotionRules.completion ? 'Keputusan kelulusan' : 'Keputusan kenaikan'} value={details.promotion} disabled={!promotionRules.validGrade} onChange={e => { setDetails({ ...details, promotion: e.target.value, nextClass: e.target.value === 'naik' ? promotionRules.nextClass : '' }); setPromotionEdited(true); markEdited() }}>
                   <option value="">Belum ditentukan</option>
@@ -1298,9 +1347,11 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
                 </>}
               </section>
               <Button disabled={busy || !dirty} onClick={() => void saveCurrent(false, 'form').catch(() => {})}>Simpan catatan</Button>
-            </fieldset>
-            {canManage && !isArchived && <div id="report-status" tabIndex={-1} className="space-y-2 rounded-lg border p-3">
-              <p className="text-sm text-muted-foreground">{reportStatus === 'draft' || reportStatus === 'ready' ? 'Periksa isian wajib, lalu langsung finalkan rapor.' : reportStatus === 'final' ? 'Setelah terbit, rapor bisa dibuka oleh orang tua.' : 'Rapor sudah tersedia untuk orang tua. Gunakan tombol cetak untuk membuat PDF.'}</p>
+            </fieldset>}
+            {extraTab && <Button disabled={busy} onClick={() => goTo('rapor', 'report-print-checklist')}>Periksa rapor siswa</Button>}
+            {!extraTab && canManage && !isArchived && <div id="report-status" tabIndex={-1} className="space-y-2 rounded-lg border p-3">
+              {wali && <h4 className="font-semibold">Finalisasi dan publikasi</h4>}
+              <p className="text-sm text-muted-foreground">{reportStatus === 'draft' || reportStatus === 'ready' ? wali ? 'Finalisasi mengunci isian. Setelah itu, terbitkan rapor agar orang tua bisa membukanya.' : 'Periksa isian wajib, lalu langsung finalkan rapor.' : reportStatus === 'final' ? 'Setelah terbit, rapor bisa dibuka oleh orang tua.' : 'Rapor sudah tersedia untuk orang tua. Gunakan tombol cetak untuk membuat PDF.'}</p>
               <div className="flex flex-wrap gap-2">
                 {nextStatus && <Button disabled={busy || hasChanges || nextStatus === 'final' && doc.issues?.length > 0} onClick={() => void run(() => updateReportStatus(nextStatus))}>{reportStatusActionLabels[nextStatus]}</Button>}
                 {reportStatus === 'ready' && <Button variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => updateReportStatus('draft'))}>Kembalikan ke draf</Button>}
@@ -1309,7 +1360,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           </Card>}
         </>}
       </>}
-      {tab === 'leger' && <Card className="space-y-3 overflow-auto p-4"><div className="flex gap-2"><Button disabled={busy} onClick={() => void run(async () => setLedger(await request('/rapor-sumatif/leger?' + qs, token)))}>Muat leger</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('xlsx'))}>Unduh Excel</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('pdf'))}>Unduh PDF</Button></div><table className="w-full text-sm"><thead><tr><th>Nama</th>{config.subjects.map(m => <th key={m.mapelId} className="p-2">{m.name}</th>)}<th>Jumlah</th><th>Peringkat</th></tr></thead><tbody>{ledger.map(row => <tr key={row.student.id} className="border-t"><td className="p-2">{row.student.nama}</td>{row.subjects.map(m => <td key={m.mapelId} className="p-2 text-center">{m.score ?? '—'}</td>)}<td>{row.total ?? '—'}</td><td>{row.rank ?? '—'}</td></tr>)}</tbody></table></Card>}
+      {tab === 'leger' && <Card className="space-y-3 overflow-auto p-4">{wali && <h3 className="font-semibold">Leger · Rekap nilai seluruh siswa</h3>}<div className="flex gap-2"><Button disabled={busy} onClick={() => void run(async () => setLedger(await request('/rapor-sumatif/leger?' + qs, token)))}>Muat leger</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('xlsx'))}>Unduh Excel</Button><Button variant="outline" disabled={busy} onClick={() => void run(() => exportLedger('pdf'))}>Unduh PDF</Button></div><table className="w-full text-sm"><thead><tr><th>Nama</th>{config.subjects.map(m => <th key={m.mapelId} className="p-2">{m.name}</th>)}<th>Jumlah</th><th>Peringkat</th></tr></thead><tbody>{ledger.map(row => <tr key={row.student.id} className="border-t"><td className="p-2">{row.student.nama}</td>{row.subjects.map(m => <td key={m.mapelId} className="p-2 text-center">{m.score ?? '—'}</td>)}<td>{row.total ?? '—'}</td><td>{row.rank ?? '—'}</td></tr>)}</tbody></table></Card>}
       {tab === 'pengaturan' && <>
         <Card id="report-config" tabIndex={-1} className="space-y-4 p-4"><h3 className="font-bold">Identitas dan cetak rapor</h3><p className="text-sm text-muted-foreground">Lembar rapor semester 1 ditandatangani orang tua/wali dan wali kelas. Semester 2 ditambah tanda tangan Kepala PKBM tersendiri di bagian paling akhir tengah, di bawah orang tua/wali dan wali kelas.</p>{settingsLocked && <div role="status" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-950"><strong>Pengaturan kelas dikunci</strong><p>Identitas dan pengaturan ekstrakurikuler dikunci karena sudah ada rapor final atau terbit. Wali kelas atau admin dapat membuka revisi rapor yang terkait untuk mengoreksi data tersebut.</p><Button variant="outline" disabled={busy} onClick={() => leave(() => { setStudentId(records.find(r => ['final', 'published'].includes(r.status))?.studentId || ''); setTab('rapor') })}>Lihat rapor yang terkunci</Button></div>}<p className="text-sm text-muted-foreground">Kolom bertanda Wajib harus lengkap sebelum finalisasi. Draf pengaturan dapat disimpan bertahap.</p><fieldset disabled={settingsDisabled || settingsLocked} className="grid gap-3 sm:grid-cols-2">{[['program', 'Program'], ['phase', 'Fase'], ['city', 'Tempat penetapan'], ['date', 'Tanggal rapor'], ['teacher', 'Nama wali kelas'], ['teacherNip', 'NIP wali kelas'], ['principal', 'Nama kepala PKBM'], ['principalNip', 'NIP kepala PKBM']].map(([key, label]) => { const mandatory = key === 'date' || key === 'teacher' || key === 'principal' && semester === 'Genap'; return <div key={key}><Label htmlFor={'report-config-' + key}>{label} {mandatory ? <span className="text-xs font-semibold text-primary">Wajib</span> : key.endsWith('Nip') ? <span className="text-xs text-muted-foreground">Opsional</span> : null}</Label><Input id={'report-config-' + key} disabled={key === 'date' && config.globalDate} className={mandatory ? requiredClass : undefined} required={mandatory} aria-required={mandatory} aria-label={label} type={key === 'date' ? 'date' : 'text'} value={String(config[key as keyof Config] || '')} onChange={e => { setConfig({ ...config, [key]: e.target.value }); markEdited() }} />{key === 'date' && config.globalDate && <p className="mt-1 text-xs text-muted-foreground">Ditetapkan admin untuk semua kelas dan rombel semester ini.</p>}</div> })}
           <div><Label>Tanda tangan kepala PKBM (semester 2, opsional, PNG)</Label><Input aria-label="Gambar tanda tangan kepala PKBM" type="file" accept="image/png" onChange={e => { const file = e.target.files?.[0]; if (!file) return; if (file.size > 300000) { toast.error('Gambar maksimal 300 KB'); return }; const reader = new FileReader(); const targetScope = qs; reader.onload = () => { if (scopeRef.current !== targetScope || activeTabRef.current !== 'pengaturan') return; setConfig(current => current ? { ...current, principalSignature: String(reader.result) } : current); markEdited() }; reader.readAsDataURL(file) }} />{config.principalSignature && <Button variant="ghost" onClick={() => { setConfig({ ...config, principalSignature: '' }); markEdited() }}>Hapus gambar tanda tangan</Button>}</div>

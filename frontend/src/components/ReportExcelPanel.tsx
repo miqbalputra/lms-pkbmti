@@ -12,7 +12,8 @@ export type ReportExcelState = {
   missing: string[]
 }
 
-export function ReportExcelPanel({ state, isAdmin, readOnly, archived, canWrite, subject, disabled, onLock, onCheck, onDownload, onUpload }: {
+export function ReportExcelPanel({ singleSubject, state, isAdmin, readOnly, archived, canWrite, subject, disabled, onLock, onCheck, onDownload, onUpload }: {
+  singleSubject?: boolean
   state: ReportExcelState
   isAdmin: boolean
   readOnly: boolean
@@ -30,7 +31,7 @@ export function ReportExcelPanel({ state, isAdmin, readOnly, archived, canWrite,
   const canUseExcel = state.locked && canWrite && !archived && !readOnly
 
   return <Card id="report-excel" role="region" tabIndex={-1} className="space-y-3 p-4" aria-labelledby="report-excel-title">
-    <h3 id="report-excel-title" className="font-semibold">Input nilai dari Excel</h3>
+    <h3 id="report-excel-title" className="font-semibold">{singleSubject ? 'Excel satu mata pelajaran' : 'Input nilai dari Excel'}</h3>
     {archived ? <p className="text-sm text-muted-foreground">Template pengisian tersedia untuk kelas dan semester aktif.</p> : <>
       <div role="status" className="space-y-1 text-sm">
         {state.locked ? <p className="font-medium">CP semua mapel sudah dikunci admin.</p> : <>

@@ -9,7 +9,9 @@ import { Label } from './ui/label'
 export type ClassExcelResult = { scores: number; attendance: number; extras: number }
 type PendingCP = { error: string; missing: { name: string; teacher: string }[] }
 
-export function ReportClassExcelPanel({ qs, token, disabled, onBusy, onImported }: {
+export function ReportClassExcelPanel({ qs, token, disabled, onBusy, onImported, attendanceMode, sourceSelected }: {
+  attendanceMode?: string
+  sourceSelected?: boolean
   qs: string
   token: string
   disabled: boolean
@@ -56,10 +58,16 @@ export function ReportClassExcelPanel({ qs, token, disabled, onBusy, onImported 
     }
   }
 
-  return <Card className="space-y-3 p-4" aria-labelledby="report-class-excel-title">
-    <h3 id="report-class-excel-title" className="font-semibold">Template rapor satu rombel</h3>
-    <p className="text-sm text-muted-foreground">Satu file Excel berisi tab untuk setiap mata pelajaran, presensi, dan ekstrakurikuler. Isi tab Presensi hanya jika admin memilih Template Excel untuk kelas ini. Unduhan tersedia setelah CP semua mapel lengkap.</p>
-    <Button variant="outline" disabled={disabled} onClick={() => void download()}>Unduh Template Excel Input Rapor</Button>
+  return <Card id="report-class-excel" tabIndex={-1} className="space-y-3 border-primary/30 p-4" aria-labelledby="report-class-excel-title">
+    <h3 id="report-class-excel-title" className="font-semibold">Excel satu kelas · Semua mata pelajaran</h3>
+    <p className="text-sm text-muted-foreground">Gunakan satu file untuk nilai dan ekstrakurikuler seluruh kelas. Template tersedia setelah Capaian Pembelajaran (CP) semua mata pelajaran lengkap.</p>
+    <p className="rounded-lg bg-primary/5 p-3 text-sm">
+      {attendanceMode === 'excel' ? <><strong>Presensi dari Excel.</strong> Isi Sakit, Izin, dan Alpa di tab Presensi. Tulis 0 jika nihil, lalu unggah file di sini.</>
+        : attendanceMode === 'manual' ? <><strong>Presensi manual.</strong> Kosongkan tab Presensi di Excel. Isi jumlah hari di menu Rapor → Presensi rapor.</>
+        : sourceSelected ? <><strong>Presensi dari aplikasi.</strong> Kosongkan tab Presensi di Excel. Rapor memakai presensi harian.</>
+        : <><strong>Presensi dari aplikasi atau rekap lama.</strong> Kosongkan tab Presensi di Excel. Lihat sumber tiap siswa di Rapor → Presensi rapor.</>}
+    </p>
+    <Button className="h-auto whitespace-normal" disabled={disabled} onClick={() => void download()}>Unduh Template Excel Input Rapor</Button>
     <div className="flex flex-wrap items-end gap-2">
       <div className="space-y-1">
         <Label htmlFor="report-class-excel-file">Template rapor yang sudah diisi</Label>

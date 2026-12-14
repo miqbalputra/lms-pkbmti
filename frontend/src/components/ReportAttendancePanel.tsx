@@ -35,12 +35,20 @@ function attendanceCounts(draft: Draft): Counts | null {
   return { sakit: values[0], izin: values[1], alpa: values[2] }
 }
 
-export function ReportAttendancePanel({ token, qs, classNameLabel, semester, students, isAdmin, canEdit, setDirty, setParentBusy, onSaved, actionsRef }: {
-  token: string; qs: string; classNameLabel: string; semester: string; students: { id: string; nama: string; nis: string }[]
+export function ReportAttendancePanel({ token, qs, classNameLabel, semester, selectedStudent, students, isAdmin, canEdit, setDirty, setParentBusy, onSaved, actionsRef }: {
+  token: string; qs: string; classNameLabel: string; semester: string; selectedStudent?: string; students: { id: string; nama: string; nis: string }[]
   isAdmin: boolean; canEdit: boolean; setDirty: (dirty: boolean) => void; setParentBusy: (busy: boolean) => void; onSaved: (kind: 'manual' | 'automatic') => Promise<void>
   actionsRef: RefObject<ReportAttendanceActions | null>
 }) {
   const [grid, setGrid] = useState<Grid | null>(null)
+  const selectedRow = useRef<HTMLTableRowElement>(null)
+  const loaded = !!grid
+  useEffect(() => {
+    if (!loaded || !selectedStudent) return
+    const row = selectedRow.current
+    row?.scrollIntoView({ block: 'center' })
+    row?.querySelector('input')?.focus({ preventScroll: true })
+  }, [loaded, selectedStudent])
   const [mode, setMode] = useState('automatic')
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [saving, setSaving] = useState<'manual' | 'automatic' | null>(null)
@@ -162,7 +170,8 @@ export function ReportAttendancePanel({ token, qs, classNameLabel, semester, stu
         const student = students.find(s => s.id === row.studentId)
         const editable = writable && grid.mode === 'manual' && row.source === 'manual' && !['final', 'published'].includes(row.status)
         const draft = drafts[row.studentId]
-        return <tr key={row.studentId} className="border-t"><td className="p-2 font-medium">{student?.nama || 'Siswa'}<p className="text-xs font-normal text-muted-foreground">NIS {student?.nis || '—'}</p></td>{fields.map(([key, label]) => <td key={key} className="p-2">{editable ? <Input type="number" min="0" max="366" step="1" inputMode="numeric" aria-required="true" className="w-24 border-l-4 border-l-primary bg-primary/5" aria-label={`${label} ${student?.nama || row.studentId}`} placeholder="Belum diisi" value={draft ? draft[key] : row.manual?.[key] ?? ''} disabled={saving === 'manual' || modeChanged} onChange={e => {
+        const selected = selectedStudent === row.studentId
+        return <tr key={row.studentId} ref={selected ? selectedRow : undefined} className={selected ? 'border-t bg-primary/10' : 'border-t'}><td className="p-2 font-medium">{student?.nama || 'Siswa'}<p className="text-xs font-normal text-muted-foreground">NIS {student?.nis || '—'}</p></td>{fields.map(([key, label]) => <td key={key} className="p-2">{editable ? <Input type="number" min="0" max="366" step="1" inputMode="numeric" aria-required="true" className="w-24 border-l-4 border-l-primary bg-primary/5" aria-label={`${label} ${student?.nama || row.studentId}`} placeholder="Belum diisi" value={draft ? draft[key] : row.manual?.[key] ?? ''} disabled={saving === 'manual' || modeChanged} onChange={e => {
           if (e.target.validity.badInput) return
           const current = latestDrafts.current[row.studentId] || { sakit: String(row.manual?.sakit ?? ''), izin: String(row.manual?.izin ?? ''), alpa: String(row.manual?.alpa ?? '') }
           const next = { ...latestDrafts.current, [row.studentId]: { ...current, [key]: e.target.value } }

@@ -92,7 +92,17 @@ test('admin enables paper recap, wali fills totals, and final reports stay froze
   await login('wali-rapor', 'Guru12345')
   await page.getByRole('navigation', { name: 'Menu aplikasi', exact: true }).getByRole('link', { name: 'Rapor', exact: true }).click()
   await page.getByLabel('Kelas rapor').selectOption({ label: 'Kelas 1 R' })
-  await page.getByRole('button', { name: 'Pemeriksaan & cetak', exact: true }).click()
+  await expect(page.getByText('2 dari 2 rapor siap cetak')).toBeVisible()
+  await page.getByRole('button', { name: 'Buka cetak & unduhan' }).click()
+  await page.getByLabel('Peserta didik rapor').selectOption(studentId)
+  let warning = ''
+  page.once('dialog', async dialog => {
+    warning = dialog.message()
+    await dialog.dismiss()
+  })
+  await page.getByRole('button', { name: 'Revisi nilai atau data' }).click()
+  expect(warning).toContain('Orang tua')
+  await expect(page.getByRole('button', { name: 'Revisi nilai atau data' })).toBeVisible()
   for (const kind of ['identitas', 'cover', 'label-map']) {
     const pending = page.waitForEvent('download')
     const label = kind === 'label-map' ? 'label map rapor' : kind
