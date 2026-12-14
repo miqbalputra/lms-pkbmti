@@ -713,6 +713,26 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		return err
 	}
 	kind := c.Query("kind", "rapor")
+	if kind == "label-map" {
+		if err := s.canManageKelas(c, k.ID); err != nil {
+			return err
+		}
+		if c.Query("studentId") != "" || c.Query("version") != "" {
+			return fiber.NewError(400, "Label map dicetak untuk satu kelas")
+		}
+		roster, err := s.reportRoster(s.db, k)
+		if err != nil {
+			return err
+		}
+		if len(roster) == 0 {
+			return fiber.NewError(404, "Tidak ada siswa untuk dicetak")
+		}
+		p := reportFolderLabels(roster)
+		c.Set("Content-Type", "application/pdf")
+		c.Set("Cache-Control", "no-store")
+		c.Attachment("rapor-label-map.pdf")
+		return p.Output(c.Response().BodyWriter())
+	}
 	if kind != "rapor" && kind != "cover" && kind != "identitas" && kind != "lengkap" {
 		return fiber.ErrBadRequest
 	}
@@ -757,8 +777,8 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 	if len(docs) == 0 {
 		return fiber.NewError(404, "Tidak ada siswa untuk dicetak")
 	}
-	// Admins can print the class's standalone pages before grades are complete.
-	if studentID == "" && (kind == "cover" || kind == "identitas") && c.Locals("role") == "admin" {
+	// Admins and the class's homeroom teacher can print standalone pages before grades are complete.
+	if studentID == "" && (kind == "cover" || kind == "identitas") && s.canManageKelas(c, k.ID) == nil {
 		return reportSendPDF(c, docs, kind, identityDate, nil)
 	}
 	for _, student := range readiness {

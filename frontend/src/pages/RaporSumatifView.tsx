@@ -1204,12 +1204,14 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
                 <Button aria-label="Unduh PDF rapor satu rombel" className="bg-sky-700 text-white hover:bg-sky-800" disabled={busy || hasChanges || !canPrintClass} onClick={() => void run(() => showPDF('rapor', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF rapor</Button>
               </section>
             </div>
-            {isAdmin && !readOnly && <div className="space-y-2 border-t border-primary/20 pt-3">
+            {canManage && !readOnly && <div className="space-y-2 border-t border-primary/20 pt-3">
               <h4 className="text-sm font-semibold">Dokumen terpisah</h4>
               <div className="flex flex-wrap gap-2">
                 <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('identitas', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF identitas semua peserta didik</Button>
                 <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('cover', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF cover semua peserta didik</Button>
+                <Button className="h-auto min-h-10 whitespace-normal" variant="outline" disabled={busy || hasChanges} onClick={() => void run(() => showPDF('label-map', true, 0, true))}><Download aria-hidden="true" className="size-4" /> Unduh PDF label map rapor semua peserta didik</Button>
               </div>
+              <p className="text-sm text-muted-foreground">Satu lembar A4 memuat hingga 14 label nama, NIS, dan NISN. Cetak pada skala 100% (ukuran sebenarnya) lalu gunting mengikuti garis abu-abu agar setiap label berukuran 8,5 × 4 cm.</p>
             </div>}
             {canManage && !readOnly && !isArchived && <details className="border-t pt-3 text-sm">
               <summary className="cursor-pointer font-semibold">Finalisasi kelas (opsional untuk cetak)</summary>

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -60,6 +61,24 @@ func TestReportStudentIdentity(t *testing.T) {
 			t.Fatalf("%s %s = %d want %d: %s (%v)", method, url, res.StatusCode, want, body, err)
 		}
 		return body
+	}
+	printClass := "/api/rapor-sumatif/print?kelasId=" + class.ID + "&semester=Ganjil&kind="
+	for _, token := range []string{admin, tokens[wali.Username]} {
+		pdf := call("GET", printClass+"label-map", token, nil, 200)
+		if !bytes.HasPrefix(pdf, []byte("%PDF-")) || len(regexp.MustCompile(`/Type /Page\b`).FindAll(pdf, -1)) != 1 {
+			t.Fatal("expected one sheet of folder labels")
+		}
+	}
+	call("GET", printClass+"label-map", tokens[subjectTeacher.Username], nil, 403)
+	call("GET", printClass+"label-map", tokens[principal.Username], nil, 403)
+	call("GET", printClass+"lengkap", tokens[wali.Username], nil, 409)
+	for _, kind := range []string{"cover", "identitas"} {
+		pdf := call("GET", printClass+kind, tokens[wali.Username], nil, 200)
+		if !bytes.HasPrefix(pdf, []byte("%PDF-")) || len(regexp.MustCompile(`/Type /Page\b`).FindAll(pdf, -1)) != len(students) {
+			t.Fatalf("expected one %s page per student for wali kelas", kind)
+		}
+		call("GET", printClass+kind, tokens[subjectTeacher.Username], nil, 403)
+		call("GET", printClass+kind, tokens[principal.Username], nil, 409)
 	}
 	type state struct {
 		Fields                    map[string]string
@@ -172,6 +191,26 @@ func TestReportStudentIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(directory, "identitas-a4.pdf"), pdf, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReportFolderLabels(t *testing.T) {
+	names := []string{"Alya Putri", "Rizki Ramadhan", "Dewi", "Ahmad Nur Hidayat", "Rani Kusuma Dewi", "Farhan Muhammad Abdurrahman Pratama", "Syifa Nur Azzahra", "Zahra", "Dimas", "Aditya Putra", "Hana Safitri", "Fajar Nugraha", "Nur Aini", "Ilham Maulana"}
+	students := make([]PesertaDidik, len(names))
+	for i, name := range names {
+		students[i] = PesertaDidik{Nama: name, NIS: fmt.Sprintf("%03d", i+1), NISN: fmt.Sprintf("%010d", 12345678+i)}
+	}
+	p := reportFolderLabels(students)
+	if p.PageNo() != 1 || p.Error() != nil {
+		t.Fatal("expected 14 labels on one sheet", p.Error())
+	}
+	if next := reportFolderLabels(append(students, students[0])); next.PageNo() != 2 || next.Error() != nil {
+		t.Fatal("expected label 15 on a new sheet", next.Error())
+	}
+	if path := os.Getenv("RAPOR_LABEL_TEST_PDF"); path != "" {
+		if err := p.OutputFileAndClose(path); err != nil {
 			t.Fatal(err)
 		}
 	}
