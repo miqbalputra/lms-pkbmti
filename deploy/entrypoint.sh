@@ -15,4 +15,4 @@ for data_dir in /app/backups /app/uploads; do
   fi
 done
 
-exec su-exec lms "$@"
+exec gosu lms "$@"

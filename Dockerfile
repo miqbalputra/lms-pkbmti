@@ -12,15 +12,37 @@ RUN npm run build
 FROM golang:1.25-alpine AS backend-build
 WORKDIR /app/backend
 COPY backend/go.mod backend/go.sum ./
-RUN go mod download
+RUN --mount=type=cache,id=pkbm-go-mod,target=/go/pkg/mod \
+    go mod download -x
 COPY backend ./
-RUN CGO_ENABLED=0 go build -o /pkbm-server ./cmd/server
+RUN --mount=type=cache,id=pkbm-go-mod,target=/go/pkg/mod \
+    --mount=type=cache,id=pkbm-go-build,target=/root/.cache/go-build \
+    CGO_ENABLED=0 go build -o /pkbm-server ./cmd/server
 
-FROM alpine:3.21
+# Extract only client tools and their shared libraries from the official image.
+# Keep both Alpine versions aligned. No APK mirror or database server is needed.
+FROM postgres:17-alpine3.24 AS pg-tools
+RUN set -eu; \
+    mkdir -p /tools/usr/local/bin; \
+    cp /usr/local/bin/pg_dump /usr/local/bin/psql /usr/local/bin/gosu /tools/usr/local/bin/; \
+    for tool in pg_dump psql; do \
+        ldd "/usr/local/bin/$tool" > "/tmp/$tool.libs"; \
+    done; \
+    awk '$2 == "=>" && $3 ~ /^\// {print $3}' /tmp/*.libs | sort -u > /tmp/libraries; \
+    while read -r lib; do \
+        case "$lib" in */ld-musl-*|*/libc.musl-*) continue ;; esac; \
+        mkdir -p "/tools$(dirname "$lib")"; \
+        cp -L "$lib" "/tools$lib"; \
+    done < /tmp/libraries
+
+FROM alpine:3.24
 WORKDIR /app
-RUN apk add --no-cache ca-certificates postgresql-client su-exec \
+COPY --from=pg-tools /tools/ /
+RUN test -s /etc/ssl/certs/ca-certificates.crt \
     && addgroup -S -g 10001 lms \
     && adduser -S -D -H -u 10001 -G lms lms \
+    && gosu lms pg_dump --version \
+    && gosu lms psql --version \
     && mkdir -p /app/backups /app/uploads \
     && chown -R lms:lms /app
 COPY --from=backend-build /pkbm-server ./pkbm-server
