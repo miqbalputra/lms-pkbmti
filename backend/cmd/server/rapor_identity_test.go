@@ -178,6 +178,16 @@ func TestReportStudentIdentity(t *testing.T) {
 	if err != nil || final.Details.Identity["birthPlace"] != "Banjarnegara" || final.Config.Date != "2026-12-18" {
 		t.Fatalf("final snapshot changed: %v, date = %q, error = %v", final.Details.Identity, final.Config.Date, err)
 	}
+	for _, kind := range []string{"identitas", "lengkap", "rapor"} {
+		docs, _, err := s.reportPrintDocuments(class, period, student.ID, kind)
+		want := "Purbalingga"
+		if kind == "rapor" {
+			want = "Banjarnegara"
+		}
+		if err != nil || len(docs) != 1 || docs[0].Details.Identity["birthPlace"] != want {
+			t.Fatalf("%s: expected identity from %s, count %d, error %v", kind, want, len(docs), err)
+		}
+	}
 	pdf := call("GET", path+"?format=pdf", waliToken, nil, 200)
 	a4 := regexp.MustCompile(`/MediaBox\s*\[0(?:\.0+)?\s+0(?:\.0+)?\s+595\.28\s+841\.89\]`)
 	if !bytes.HasPrefix(pdf, []byte("%PDF-")) || !a4.Match(pdf) || bytes.Count(pdf, []byte("/Type /Page\n")) != 1 {

@@ -9,6 +9,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -150,6 +151,17 @@ func reportPrintName(name string) string {
 	return printed.String()
 }
 
+var identityWord = regexp.MustCompile("[\\p{L}\\p{M}]+")
+
+func reportIdentityText(value string) string {
+	return identityWord.ReplaceAllStringFunc(value, func(word string) string {
+		if strings.EqualFold(word, "rt") || strings.EqualFold(word, "rw") {
+			return strings.ToUpper(word)
+		}
+		return reportPrintName(strings.ToLower(word))
+	})
+}
+
 func reportValues(d ReportDocument, name string) map[string]string {
 	v := map[string]string{}
 	studentName := reportPrintName(d.Student.Nama)
@@ -227,6 +239,8 @@ func reportValues(d ReportDocument, name string) map[string]string {
 					value = reportDate(value)
 				case "father", "mother", "guardian":
 					value = reportPrintName(value)
+				case "birthPlace", "religion", "address", "fatherJob", "motherJob", "guardianJob", "admissionStatus":
+					value = reportIdentityText(value)
 				case "admissionClass":
 					if grade, err := strconv.Atoi(value); err == nil && grade >= 1 && grade <= 12 {
 						value = identityClassLabel(grade)
@@ -770,7 +784,7 @@ func (s *Server) reportPrint(c *fiber.Ctx) error {
 		return reportSendPDF(c, []ReportDocument{d}, kind, identityDate, subjectOrder)
 	}
 	studentID := c.Query("studentId")
-	docs, readiness, err := s.reportPrintDocuments(k, p, studentID)
+	docs, readiness, err := s.reportPrintDocuments(k, p, studentID, kind)
 	if err != nil {
 		return err
 	}
@@ -796,7 +810,7 @@ type reportPrintCheck struct {
 	Issues    []string `json:"issues"`
 }
 
-func (s *Server) reportPrintDocuments(k Kelas, p ReportPeriod, studentID string) ([]ReportDocument, []reportPrintCheck, error) {
+func (s *Server) reportPrintDocuments(k Kelas, p ReportPeriod, studentID, kind string) ([]ReportDocument, []reportPrintCheck, error) {
 	roster, err := s.reportRoster(s.db, k)
 	if err != nil {
 		return nil, nil, err
@@ -807,9 +821,17 @@ func (s *Server) reportPrintDocuments(k Kelas, p ReportPeriod, studentID string)
 		if studentID != "" && student.ID != studentID {
 			continue
 		}
-		doc, _, err := s.buildReportForStudent(s.db, k, p, student)
+		doc, rec, err := s.buildReportForStudent(s.db, k, p, student)
 		if err != nil {
 			return nil, nil, err
+		}
+		// Current identity sheets follow the editable A4 form. Explicit historical
+		// versions bypass this path, and the stored report remains unchanged.
+		if (kind == "identitas" || kind == "lengkap") && (rec.Status == "final" || rec.Status == "published") && rec.Snapshot != "" {
+			doc.Details.Identity, _, err = loadStudentReportIdentity(s.db, student, doc.Details.Identity)
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		docs = append(docs, doc)
 		checks = append(checks, reportPrintCheck{StudentID: student.ID, Name: student.Nama, Issues: doc.Issues})
@@ -825,7 +847,7 @@ func (s *Server) reportPrintReadiness(c *fiber.Ctx) error {
 	if err = s.scopeKelas(c, k.ID); err != nil {
 		return err
 	}
-	_, checks, err := s.reportPrintDocuments(k, p, "")
+	_, checks, err := s.reportPrintDocuments(k, p, "", "rapor")
 	if err != nil {
 		return err
 	}

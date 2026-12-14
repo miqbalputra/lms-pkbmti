@@ -43,6 +43,28 @@ func TestReportPrintNames(t *testing.T) {
 	}
 }
 
+func TestReportIdentityText(t *testing.T) {
+	const address = "Jalan sawo rt 002 Rw 001, KLAPASAWIT, kec. kalimanah"
+	fields := map[string]string{
+		"address": address, "birthPlace": "PURBALINGGA", "religion": "iSLAM",
+		"fatherJob": "BURUH", "motherJob": "Ibu rumah tangga", "guardianJob": "guru/dosen",
+		"phone": "0812345678", "admissionStatus": "PESERTA DIDIK BARU",
+	}
+	got := reportValues(ReportDocument{Details: ReportDetails{Identity: fields}}, "CETAK IDENTITAS")
+	for cell, want := range map[string]string{
+		"D12": "Jalan Sawo RT 002 RW 001, Klapasawit, Kec. Kalimanah",
+		"D7":  "Purbalingga", "D10": "Islam", "D11": "0812345678",
+		"D15": "Peserta Didik Baru", "D21": "Buruh", "D22": "Ibu Rumah Tangga", "D24": "Guru/Dosen",
+	} {
+		if got[cell] != want {
+			t.Errorf("%s = %q, want %q", cell, got[cell], want)
+		}
+	}
+	if fields["address"] != address || reportIdentityText("Rt01/rW02, KARTINI") != "RT01/RW02, Kartini" {
+		t.Error("unexpected source mutation or RT/RW formatting")
+	}
+}
+
 func TestReportTypographyAndContinuation(t *testing.T) {
 	var templates []reportTemplate
 	if err := json.Unmarshal(reportLayout, &templates); err != nil {
