@@ -61,11 +61,11 @@ func (s *Server) reportResolveAttendance(db *gorm.DB, k Kelas, p ReportPeriod, s
 }
 
 func (s *Server) reportSaveAttendanceMode(c *fiber.Ctx) error {
-	if c.Locals("role") != "admin" {
-		return fiber.ErrForbidden
-	}
-	_, p, err := s.reportScope(c, true)
+	k, p, err := s.reportScope(c, true)
 	if err != nil {
+		return err
+	}
+	if err = s.canManageKelas(c, k.ID); err != nil {
 		return err
 	}
 	var in struct {
@@ -76,7 +76,7 @@ func (s *Server) reportSaveAttendanceMode(c *fiber.Ctx) error {
 		return fiber.NewError(400, "Pilih sumber presensi aplikasi, Excel, atau manual")
 	}
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		// Lock both periods in the same order, including when the admin starts in Genap.
+		// Lock both periods in the same order, including when starting in Genap.
 		for _, semester := range []string{"Ganjil", "Genap"} {
 			current, expected := p, in.Revision
 			if semester != p.Semester {

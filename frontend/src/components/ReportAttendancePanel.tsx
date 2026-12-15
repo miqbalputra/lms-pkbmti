@@ -24,7 +24,7 @@ const modeHints: Record<string, string> = {
   automatic: 'Rapor menghitung ketidakhadiran dari presensi harian aplikasi. Kosongkan tab Presensi di template Excel.',
   excel: 'Wali kelas mengunduh template baru di Nilai & deskripsi, mengisi tab Presensi, lalu mengunggahnya kembali. Isi 0 jika nihil. Rekap yang belum diisi menghalangi finalisasi.',
   manual: 'Isi jumlah hari Sakit, Izin, dan Alpa di tabel ini. Isi 0 jika nihil. Hanya baris yang diubah yang disimpan.',
-  legacy: 'Rekap Excel lama masih dipakai untuk siswa yang sudah diimpor. Siswa lainnya memakai presensi aplikasi. Setelah admin memilih sumber baru, mode campuran ini tidak tersedia lagi.',
+  legacy: 'Rekap Excel lama masih dipakai untuk siswa yang sudah diimpor. Siswa lainnya memakai presensi aplikasi. Setelah sumber baru dipilih, mode campuran ini tidak tersedia lagi.',
 }
 const attendanceValidation = 'Lengkapi Sakit, Izin, dan Alpa dengan bilangan bulat 0–366 hari. Isi 0 jika nihil; total maksimal 366 hari.'
 export type ReportAttendanceActions = { save: () => Promise<void>; discard: () => Promise<void> }
@@ -35,9 +35,9 @@ function attendanceCounts(draft: Draft): Counts | null {
   return { sakit: values[0], izin: values[1], alpa: values[2] }
 }
 
-export function ReportAttendancePanel({ token, qs, classNameLabel, semester, selectedStudent, students, isAdmin, canEdit, setDirty, setParentBusy, onSaved, actionsRef }: {
+export function ReportAttendancePanel({ token, qs, classNameLabel, semester, selectedStudent, students, canEdit, setDirty, setParentBusy, onSaved, actionsRef }: {
   token: string; qs: string; classNameLabel: string; semester: string; selectedStudent?: string; students: { id: string; nama: string; nis: string }[]
-  isAdmin: boolean; canEdit: boolean; setDirty: (dirty: boolean) => void; setParentBusy: (busy: boolean) => void; onSaved: (kind: 'manual' | 'automatic') => Promise<void>
+  canEdit: boolean; setDirty: (dirty: boolean) => void; setParentBusy: (busy: boolean) => void; onSaved: (kind: 'manual' | 'automatic') => Promise<void>
   actionsRef: RefObject<ReportAttendanceActions | null>
 }) {
   const [grid, setGrid] = useState<Grid | null>(null)
@@ -71,7 +71,7 @@ export function ReportAttendancePanel({ token, qs, classNameLabel, semester, sel
     return counts ? [{ studentId, ...counts }] : []
   })
   const incompleteRows = Object.keys(drafts).length > readyRows.length
-  const saveMode = isAdmin && modeChanged && !hasDrafts
+  const saveMode = writable && modeChanged && !hasDrafts
   useReportAutosave(writable && !busy && !saveError && (saveMode || !modeChanged && readyRows.length > 0),
     saveMode ? mode : drafts, () => save(saveMode, true))
   useEffect(() => {
@@ -144,7 +144,7 @@ export function ReportAttendancePanel({ token, qs, classNameLabel, semester, sel
   return <div className="space-y-4">
     <Card className="space-y-4 p-4">
       <div><h3 className="text-lg font-bold">Presensi untuk rapor</h3><p className="text-sm text-muted-foreground">Satu rekap untuk satu siswa dalam semester yang dipilih. Jumlah di bawah digunakan pada bagian ketidakhadiran rapor.</p></div>
-      {isAdmin ? <div className="space-y-2 rounded-lg border p-3">
+      {writable ? <div className="space-y-2 rounded-lg border p-3">
         <Label htmlFor="report-attendance-mode">Sumber presensi untuk {classNameLabel}</Label>
         <div className="flex flex-wrap items-center gap-2">
           <Select id="report-attendance-mode" aria-label="Sumber presensi rapor" className="sm:max-w-md" value={mode}
@@ -157,8 +157,8 @@ export function ReportAttendancePanel({ token, qs, classNameLabel, semester, sel
         </div>
         <p className="text-xs text-muted-foreground">Satu sumber untuk Ganjil dan Genap. Rekap dihitung terpisah tiap semester. Semester arsip tidak berubah.</p>
         {hasFinal && <p className="text-sm text-primary">Perubahan hanya berlaku untuk rapor yang masih bisa diedit. Rapor final dan terbit tetap sama.</p>}
-      </div> : <p className="rounded-lg bg-muted/50 p-3 text-sm">Sumber presensi {classNameLabel}: <strong>{modeLabels[grid.mode]}</strong>. Pengaturan sumber dilakukan admin.</p>}
-      {isAdmin && writable && !grid.classConfigured && !modeChanged && mode !== 'legacy' && <p className="text-sm text-muted-foreground">Sumber belum ditetapkan untuk seluruh kelas. Simpan untuk menerapkan pilihan ini pada kedua semester yang belum diarsipkan.</p>}
+      </div> : <p className="rounded-lg bg-muted/50 p-3 text-sm">Sumber presensi {classNameLabel}: <strong>{modeLabels[grid.mode]}</strong>.</p>}
+      {writable && !grid.classConfigured && !modeChanged && mode !== 'legacy' && <p className="text-sm text-muted-foreground">Sumber belum ditetapkan untuk seluruh kelas. Simpan untuk menerapkan pilihan ini pada kedua semester yang belum diarsipkan.</p>}
       {saveError ? <p role="alert" className="text-sm text-destructive">Presensi belum tersimpan. {saveError}</p>
         : writable && <p role="status" className="text-sm text-muted-foreground">{busy ? 'Menyimpan presensi…' : modeChanged ? 'Pilihan sumber akan disimpan otomatis.' : incompleteRows ? 'Lengkapi Sakit, Izin, dan Alpa. Isi 0 jika nihil.' : hasDrafts ? 'Menunggu simpan otomatis…' : saved === 'automatic' ? 'Presensi tersimpan otomatis.' : saved ? 'Presensi tersimpan.' : ''}</p>}
       {grid.readOnly && <p className="text-sm text-amber-700">Tahun ajaran atau semester ini sudah diarsipkan. Rekap hanya dapat dilihat.</p>}

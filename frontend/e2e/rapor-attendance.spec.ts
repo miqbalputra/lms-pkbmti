@@ -112,7 +112,15 @@ test('admin enables paper recap, wali fills totals, and final reports stay froze
     expect(await download.failure()).toBeNull()
   }
   await page.getByRole('button', { name: 'Presensi rapor', exact: true }).click()
-  await expect(page.getByLabel('Sumber presensi rapor')).toHaveCount(0)
+  const source = page.getByLabel('Sumber presensi rapor')
+  await expect(source).toHaveValue('manual')
+  for (const mode of ['automatic', 'excel', 'manual']) {
+    const saved = page.waitForResponse(r => r.url().includes('/attendance-mode?') && r.request().method() === 'PUT')
+    await source.selectOption(mode)
+    expect((await saved).ok()).toBeTruthy()
+    await expect(source).toBeEnabled()
+    await expect(source).toHaveValue(mode)
+  }
   await expect(page.getByText('Rapor final / terbit', { exact: true })).toBeVisible()
   await expect(page.getByLabel('Sakit Siswa A', { exact: true })).toHaveCount(0)
   await page.getByLabel('Izin Siswa B', { exact: true }).fill('1')

@@ -243,14 +243,11 @@ func TestReportManualAttendancePermissionsAndArchives(t *testing.T) {
 				want         int
 				body         interface{}
 			}{
-				{"GET", "attendance", tc.read, nil}, {"PUT", "attendance-mode", 403, fiber.Map{"mode": "manual"}},
-				{"PUT", "attendance", tc.write, fiber.Map{"revision": 1, "rows": []fiber.Map{{"studentId": students[0].ID, "sakit": 0, "izin": 1, "alpa": 0}}}},
+				{"GET", "attendance", tc.read, nil}, {"PUT", "attendance-mode", tc.write, fiber.Map{"revision": 0, "mode": "automatic"}},
+				{"PUT", "attendance-mode", tc.write, fiber.Map{"revision": 1, "mode": "excel"}},
+				{"PUT", "attendance-mode", tc.write, fiber.Map{"revision": 2, "mode": "manual"}},
+				{"PUT", "attendance", tc.write, fiber.Map{"revision": 3, "rows": []fiber.Map{{"studentId": students[0].ID, "sakit": 0, "izin": 1, "alpa": 0}}}},
 			} {
-				if tc.wali && endpoint.path == "attendance" && endpoint.method == "PUT" {
-					cfg, _ := s.reportConfig(s.db, k, ReportPeriod{})
-					cfg.AttendanceMode = "manual"
-					s.db.Create(&ReportPeriod{ReportScope: ReportScope{k.ID, k.TahunAjaranID, "Ganjil"}, Revision: 1, Config: reportJSON(cfg)})
-				}
 				res, err := makeRequest(app, endpoint.method, "/api/rapor-sumatif/"+endpoint.path+qs, token, endpoint.body, "")
 				if err != nil {
 					t.Fatal(err)

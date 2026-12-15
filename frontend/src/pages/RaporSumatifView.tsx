@@ -1038,7 +1038,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
         groups={reportCheckGroups} busy={busy} archived={isArchived}
         retry={() => setPrintCheckRetry(value => value + 1)} review={reviewStudent} openIssue={openIssue}
         print={() => goTo('rapor', 'report-class-print')} />}
-      {tab === 'presensi' && (canManage || readOnly) && <div id="report-attendance" tabIndex={-1}><ReportAttendancePanel key={qs} selectedStudent={wali && studentId ? studentId : undefined} classNameLabel={selectedClass ? classLabel(selectedClass) : 'kelas ini'} semester={semester} actionsRef={attendanceActions} token={token} qs={qs} students={students} isAdmin={isAdmin} canEdit={canManage && !readOnly && !isArchived} setDirty={setDirty} setParentBusy={setBusy} onSaved={async kind => { invalidateReport(); await refreshPeriod().catch(() => undefined); setSaveError(''); setSaved(kind) }} /></div>}
+      {tab === 'presensi' && (canManage || readOnly) && <div id="report-attendance" tabIndex={-1}><ReportAttendancePanel key={qs} selectedStudent={wali && studentId ? studentId : undefined} classNameLabel={selectedClass ? classLabel(selectedClass) : 'kelas ini'} semester={semester} actionsRef={attendanceActions} token={token} qs={qs} students={students} canEdit={canManage && !readOnly && !isArchived} setDirty={setDirty} setParentBusy={setBusy} onSaved={async kind => { invalidateReport(); await refreshPeriod().catch(() => undefined); setSaveError(''); setSaved(kind) }} /></div>}
       {tab === 'nilai' && <>
         {!!gridConflicts.length && <Card id="report-grid-conflicts" tabIndex={-1} className="space-y-3 border-amber-300 bg-amber-50 p-4 text-amber-950">
           <h3 className="font-semibold">Periksa perubahan saat menyimpan</h3>
