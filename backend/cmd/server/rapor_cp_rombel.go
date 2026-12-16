@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
@@ -223,26 +225,115 @@ func (s *Server) reportSetCPRombelAssignment(c *fiber.Ctx, year string, grade in
 		if userID == "" {
 			return fiber.NewError(400, "Pilih guru untuk mengaktifkan CP rombel")
 		}
-		periods := reportCPRombelPeriods(tx, set)
-		bindings := tx.Model(&ReportCPPokjarBinding{}).Select("period_id").Where("mapel_id = ?", set.MapelID)
-		var protected int64
-		if err := periods.Session(&gorm.Session{}).Where("id IN (?) OR id IN (?)", reportCPExistingPeriods(tx, set.MapelID), bindings).Count(&protected).Error; err != nil {
-			return err
-		}
-		if protected > 0 {
-			return fiber.NewError(409, "Rombel ini sudah memakai sumber CP lain untuk mapel dan semester ini. Daftar CP yang sedang dipakai dipertahankan agar data rapor tetap aman.")
-		}
 		set.UserID = userID
-		if err := tx.Create(&set).Error; err != nil {
-			return err
-		}
-		return periods.Update("revision", gorm.Expr("revision + 1")).Error
+		return activateReportCPRombel(tx, &set)
 	})
 	if err != nil {
 		return err
 	}
 	s.reportAudit(c, "penugasan_cp_rombel", fmt.Sprintf("%s/%s/%s/%s/%s", year, c.Query("kelasId"), c.Query("semester"), c.Query("mapelId"), userID))
 	return c.JSON(fiber.Map{"userId": userID})
+}
+
+type reportCPRombelData struct {
+	scores     []ReportScore
+	narratives []ReportNarrative
+}
+
+func readReportCPRombelData(tx *gorm.DB, period, subject string) (reportCPRombelData, error) {
+	var data reportCPRombelData
+	ids := tx.Model(&ReportCP{}).Select("id").Where("period_id = ? AND mapel_id = ?", period, subject)
+	if err := tx.Where("cp_id IN (?)", ids).Order("id").Find(&data.scores).Error; err != nil {
+		return data, err
+	}
+	err := tx.Where("period_id = ? AND mapel_id = ?", period, subject).Order("id").Find(&data.narratives).Error
+	return data, err
+}
+
+// Called under the grade lock. Scores keep their local CP primary keys.
+func activateReportCPRombel(tx *gorm.DB, set *ReportCPRombel) error {
+	var k Kelas
+	if err := tx.Take(&k, "id = ?", set.KelasID).Error; err != nil {
+		return err
+	}
+	p, err := reportReadPeriod(tx, ReportScope{k.ID, set.TahunAjaranID, set.Semester})
+	if err != nil {
+		return err
+	}
+	if p.CPExcelLock != "" && p.CPExcelLock != reportExcelUnlocked {
+		return fiber.NewError(409, "CP masih dikunci untuk Excel. Aktivasi dibatalkan.")
+	}
+	if err := reportLock(tx, &p, p.Revision); err != nil {
+		return err
+	}
+	var frozen int64
+	if err := tx.Model(&ReportRecord{}).Where("period_id = ? AND status IN ?", p.ID, []string{"final", "published"}).Count(&frozen).Error; err != nil {
+		return err
+	}
+	if frozen > 0 {
+		return fiber.NewError(409, "Ada rapor final atau terbit di rombel ini. Sumber CP tidak diubah.")
+	}
+
+	subject := set.MapelID
+	grid, err := reportEffectiveCPs(tx, k, p, subject)
+	if err != nil {
+		return err
+	}
+	before, err := readReportCPRombelData(tx, p.ID, subject)
+	if err != nil {
+		return err
+	}
+	conflict := fiber.NewError(409, "Data CP tidak dapat disalin secara utuh. Aktivasi dibatalkan. Periksa daftar CP dan nilai rombel.")
+	if len(grid.CPs) == 0 && len(before.narratives) > 0 {
+		return conflict
+	}
+	defs := make([]reportCPDefinition, len(grid.CPs))
+	local := make(map[string]string)
+	for i, cp := range grid.CPs {
+		defs[i] = reportCPDefinition{ID: uuid.NewString(), Label: cp.Label}
+		if cp.ID != cp.SharedCPID {
+			local[cp.ID] = defs[i].ID
+		}
+	}
+	// Reject ambiguous mappings, including hidden rows from older templates.
+	var rows []ReportCP
+	if err := tx.Where("period_id = ? AND mapel_id = ?", p.ID, subject).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		id, ok := local[row.ID]
+		if !ok {
+			return conflict
+		}
+		if err := tx.Model(&row).UpdateColumn("shared_cp_id", id).Error; err != nil {
+			return err
+		}
+	}
+	set.Definitions = reportJSON(defs)
+	if err := tx.Create(set).Error; err != nil {
+		return err
+	}
+	copied, err := reportEffectiveCPs(tx, k, p, subject)
+	if err != nil {
+		return err
+	}
+	if copied.Rombel.ID != set.ID || len(copied.CPs) != len(grid.CPs) {
+		return conflict
+	}
+	for i, cp := range copied.CPs {
+		old := grid.CPs[i]
+		if cp.Label != old.Label || cp.SharedCPID != defs[i].ID || (old.ID != old.SharedCPID && cp.ID != old.ID) {
+			return conflict
+		}
+	}
+	after, err := readReportCPRombelData(tx, p.ID, subject)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(before, after) {
+		return conflict
+	}
+	return nil
 }
 
 func (s *Server) reportCPRombelTemplate(c *fiber.Ctx, year string, grade int) error {

@@ -130,16 +130,14 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 	assign(a, tokenA, waliA, 403)
 	assign(a, admin, waliB, 400)
 	assign(a, admin, mapelLain, 400)
-	assign(old, admin, waliA, 409)
-	assign(alreadyUsed, admin, waliA, 409)
 	assign(a, admin, waliA, 200)
 	assign(b, admin, waliB, 200)
-	if g := grid(a, "Ganjil"); g.CPSource != "pending" || g.CPRombelID != a.ID || g.CPTeacher != "wali-rombel-a" || len(g.CPs) != 0 {
-		t.Fatalf("rombel pending scope: %+v", g)
+	if g := grid(a, "Ganjil"); g.CPSource != "rombel" || g.CPRombelID != a.ID || len(g.CPs) != 1 || g.CPs[0].Label != pokjarDefs[0].Label || g.CPs[0].ID == pokjarDefs[0].ID {
+		t.Fatalf("rombel copied scope: %+v", g)
 	}
 	var teacherMenu struct{ Rombels []reportCPRombelMenu }
 	call("GET", "/cp-assignments", tokenA, nil, 200, &teacherMenu)
-	if len(teacherMenu.Rombels) != 1 || teacherMenu.Rombels[0].ID != a.ID || len(teacherMenu.Rombels[0].Owners) != 1 || teacherMenu.Rombels[0].Subjects[0].ID != subject.ID {
+	if len(teacherMenu.Rombels) != 1 || teacherMenu.Rombels[0].ID != a.ID || len(teacherMenu.Rombels[0].Owners) != 1 || teacherMenu.Rombels[0].Owners[0].TeacherName != "wali-rombel-a" || teacherMenu.Rombels[0].Subjects[0].ID != subject.ID {
 		t.Fatalf("wali menu crosses rombel or mapel boundary: %+v", teacherMenu)
 	}
 	var adminMenu struct{ Rombels []reportCPRombelMenu }
@@ -195,6 +193,47 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 	if g := grid(old, "Ganjil"); g.Period.Revision != oldPeriod.Revision || len(g.Scores) != 1 || *g.Scores[0].Value != 0 || g.Narratives[0].Strength != "deskripsi lama" {
 		t.Fatalf("old report data changed: %+v", g)
 	}
+	// Simulate an unexpected write after remapping and before verification.
+	if err := s.db.Exec(`CREATE TEMP TRIGGER simulate_cp_change AFTER INSERT ON report_cp_rombels
+		BEGIN UPDATE report_scores SET value = 99 WHERE student_id = 'prior-student'; END`).Error; err != nil {
+		t.Fatal(err)
+	}
+	assign(old, admin, waliA, 409)
+	if err := s.db.Exec("DROP TRIGGER simulate_cp_change").Error; err != nil {
+		t.Fatal(err)
+	}
+	if g := grid(old, "Ganjil"); g.CPSource != "shared" || g.Period.Revision != oldPeriod.Revision || len(g.CPs) != 1 || g.CPs[0].SharedCPID != oldCP.SharedCPID || len(g.Scores) != 1 || *g.Scores[0].Value != 0 {
+		t.Fatalf("incomplete rollback: %+v", g)
+	}
+	assign(old, admin, waliA, 200)
+	assign(alreadyUsed, admin, waliA, 200)
+	if g := grid(old, "Ganjil"); g.CPSource != "rombel" || g.Period.Revision != oldPeriod.Revision+1 || len(g.CPs) != 1 || g.CPs[0].ID != oldCP.ID || g.CPs[0].SharedCPID == oldCP.SharedCPID || g.CPs[0].Label != oldCP.Label || len(g.Scores) != 1 || g.Scores[0].CPID != oldCP.ID || *g.Scores[0].Value != 0 || len(g.Narratives) != 1 || g.Narratives[0].Strength != "deskripsi lama" {
+		t.Fatalf("copy lost student data: %+v", g)
+	}
+	for _, status := range []string{"final", "published", "excel", "unmapped"} {
+		k := newRombel(status)
+		if err := s.db.Model(&k).Update("wali_kelas_id", waliA.TutorID).Error; err != nil {
+			t.Fatal(err)
+		}
+		period := ReportPeriod{ReportScope: ReportScope{k.ID, year, "Ganjil"}, Revision: 3}
+		if status == "excel" {
+			period.CPExcelLock = "locked"
+		}
+		create(&period)
+		switch status {
+		case "final", "published":
+			create(&ReportRecord{PeriodID: period.ID, StudentID: "student", Status: status})
+		case "unmapped":
+			create(&ReportCP{PeriodID: period.ID, MapelID: subject.ID, SharedCPID: "missing"})
+		}
+		assign(k, admin, waliA, 409)
+		if current, err := reportReadPeriod(s.db, period.ReportScope); err != nil || current.Revision != 3 {
+			t.Fatalf("unexpected revision for %s: %+v %v", status, current, err)
+		}
+		if set, err := loadReportCPRombel(s.db, period.ReportScope, subject.ID); err != nil || set.ID != "" {
+			t.Fatalf("unexpected activation for %s: %+v %v", status, set, err)
+		}
+	}
 	ga := grid(a, "Ganjil")
 	value := 82.0
 	call("PUT", "/grid"+scope(a, "Ganjil"), tokenA, reportGridInput{Revision: ga.Period.Revision, CPs: ga.CPs, Scores: []ReportScore{{CPID: ga.CPs[0].ID, StudentID: student.ID, Value: &value}}}, 200, nil)
@@ -205,6 +244,9 @@ func TestReportCPRombelAssignmentsKeepExistingSources(t *testing.T) {
 	call("PUT", templateA, tokenA, updatedA, 409, nil)
 	pokjarDefs[0].Label = "membaca pokjar lanjutan"
 	call("PUT", "/cp-templates/1"+query+"&semester=Ganjil&pokjarId="+pokjar.ID, tokenB, reportCPTemplateInput{Revision: 1, CPs: pokjarDefs}, 200, nil)
+	if g := grid(alreadyUsed, "Ganjil"); g.CPSource != "rombel" || len(g.CPs) != 1 || g.CPs[0].Label != "membaca modul pokjar" {
+		t.Fatalf("Pokjar edit leaked into copy: %+v", g)
+	}
 	if g := grid(a, "Ganjil"); g.Period.Revision != lockedA.Period.Revision || g.Period.CPExcelLock != lockedA.Period.CPExcelLock || g.CPs[0].Label != lockedA.CPs[0].Label {
 		t.Fatalf("Pokjar edit changed the locked rombel: %+v", g)
 	}
