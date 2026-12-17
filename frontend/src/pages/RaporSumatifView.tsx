@@ -7,7 +7,7 @@ import { Card } from '../components/ui/card'
 import { Input } from '../components/ui/input'
 import { Label } from '../components/ui/label'
 import { Select } from '../components/ui/select'
-import { downloadFile, request, type ApiError } from '../lib/api'
+import { downloadFile, NetworkError, request, type ApiError } from '../lib/api'
 import { advanceGridDraft, applySavedGrid, displayGrid, gridEditText, narrativeSourceKey, prepareGridSave, recordNarrativeEdit, recordScoreEdits, type ReportGridConflict, type ReportGridDraft, type ReportGridNarrative, type ReportGridScore, type ReportNarrativeField, type ReportScoreGrid } from '../lib/report-grid-draft'
 import { automaticReportNarrative, type ReportGradeScale } from '../lib/report-narrative'
 import { useReportAutosave } from '../lib/useReportAutosave'
@@ -181,6 +181,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   const gridRef = useRef<ReportScoreGrid | null>(null)
   const [gridDraft, setGridDraft] = useState<ReportGridDraft>(new Map())
   const draftRef = useRef<ReportGridDraft>(gridDraft)
+  const gridNeedsVerification = useRef(false)
   const [gridConflicts, setGridConflicts] = useState<ReportGridConflict[]>([])
   const [doc, setDoc] = useState<ReportDocument | null>(null)
   const [record, setRecord] = useState<RecordRow | null>(null)
@@ -406,16 +407,23 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     setGridDraft(next)
   }
   function resetGrid() {
+    gridNeedsVerification.current = false
     gridRef.current = null
     setGrid(null); updateGridDraft(new Map()); setGridConflicts([]); setEditingNarrative(null)
   }
-  async function loadGrid() {
+  async function loadGrid(discard = false) {
     if (!mapelId) return
     setGridLoading(true); setGridError('')
     try {
       const data = await request('/rapor-sumatif/grid?' + qs + '&mapelId=' + mapelId, token)
       if (scopeRef.current !== qs) return
-      applyGrid(data); updateGridDraft(new Map()); setGridConflicts([]); setDirty(false)
+      applyGrid(data)
+      gridNeedsVerification.current = false
+      if (discard) {
+        updateGridDraft(new Map()); setGridConflicts([]); setDirty(false)
+      } else {
+        setGridConflicts(prepareGridSave(data, draftRef.current).conflicts)
+      }
     } catch (e) { setGridError(e instanceof Error ? e.message : 'Nilai gagal dimuat'); throw e }
     finally { if (scopeRef.current === qs) setGridLoading(false) }
   }
@@ -604,7 +612,14 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     try {
       if (section !== 'ai' && (dirty || gradeScalesOpen && section === 'form')) {
         if (formValidation) throw new Error(formValidation)
-        if (tab === 'nilai') { await saveGrid(version); if (!automatic) toast.success('Nilai dan deskripsi tersimpan.') }
+        if (tab === 'nilai') {
+          try { await saveGrid(version) }
+          catch (error) {
+            if (error instanceof NetworkError) throw new Error('Penyimpanan nilai belum terkonfirmasi. Isian masih ada di halaman ini. Jangan tutup atau segarkan halaman. Periksa koneksi lalu coba simpan lagi.')
+            throw error
+          }
+          if (!automatic) toast.success('Nilai dan deskripsi tersimpan.')
+        }
         else if (documentOpen) { await saveDetails(version); if (!automatic) toast.success('Catatan tersimpan') }
         else if (tab === 'pengaturan') { await saveConfig(version); if (!automatic) toast.success('Pengaturan rapor tersimpan') }
         else if (gradeScalesOpen && gradeScalesActions.current) {
@@ -628,7 +643,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
   }
   async function discardCurrent() {
     if (dirty) {
-      if (tab === 'nilai') await loadGrid()
+      if (tab === 'nilai') await loadGrid(true)
       else if (documentOpen) await loadDocument()
       else if (tab === 'pengaturan') await refreshPeriod()
       else if (tab === 'rentang') gradeScalesActions.current?.discard()
@@ -720,9 +735,16 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
     if (gridConflicts.length) throw new Error('Selesaikan pilihan nilai sebelum menyimpan.')
     const path = '/rapor-sumatif/grid?' + qs + '&mapelId=' + mapelId
     const submitted = draftRef.current
+    // A lost response may hide a committed write, even if the user has since
+    // changed the cell back to its original value. Verify before treating it as unchanged.
+    let retriedNetwork = false
     // A retry still uses the server's revision check. Only the fields edited
     // locally are sent and each is compared with its original value first.
     for (let attempt = 0; attempt < 3; attempt++) {
+      if (gridNeedsVerification.current) {
+        current = await request(path, tokenRef.current, 'GET') as ReportScoreGrid
+        invalidateReport()
+      }
       const { scores, narratives, conflicts } = prepareGridSave(current, submitted)
       if (conflicts.length) {
         applyGrid(current)
@@ -732,17 +754,26 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
       }
       try {
         if (scores.length || narratives.length) {
-          const result: Pick<ReportScoreGrid, 'period' | 'cps'> = await request(path, token, 'PUT', {
+          const result: Pick<ReportScoreGrid, 'period' | 'cps'> = await request(path, tokenRef.current, 'PUT', {
             revision: current.period.revision, cps: current.cps, scores, narratives,
           })
           current = applySavedGrid(current, result, scores, narratives)
           invalidateReport()
         }
       } catch (error) {
-        if ((error as ApiError).status !== 409 || attempt === 2) throw error
-        current = await request(path, token, 'GET') as ReportScoreGrid
+        if (error instanceof NetworkError) {
+          gridNeedsVerification.current = true
+          if (retriedNetwork || attempt === 2) throw error
+          retriedNetwork = true
+          await new Promise(resolve => window.setTimeout(resolve, 700))
+        } else {
+          if ((error as ApiError).status !== 409 || attempt === 2) throw error
+          gridNeedsVerification.current = true
+        }
         continue
       }
+      gridNeedsVerification.current = false
+      setGridError('')
       const remaining = advanceGridDraft(draftRef.current, submitted)
       updateGridDraft(remaining)
       applyGrid(current)
@@ -1066,7 +1097,7 @@ export function RaporSumatifView({ token, readOnly, isAdmin, nilaiOnly = false }
           {(config.subjects.length === 0 || canReview && canViewGrid.length === 0) ? <div className="rounded-lg bg-muted/50 p-3 text-sm"><p>Belum ada mata pelajaran untuk rombel ini. {!isAdmin && 'Minta admin menyiapkannya di Mapel per Kelas.'}</p>{isAdmin && <Button size="sm" variant="outline" className="mt-2" onClick={() => leave(() => navigate('/kelas-mapel'))}>Atur mapel kelas</Button>}</div> : !canReview && !isArchived && writableSubjects.length === 0 && <p className="rounded-lg bg-muted/50 p-3 text-sm">Belum ada mapel yang dapat diisi untuk akun Anda di rombel ini. Minta admin memeriksa penugasan.</p>}
           {canManage && !isAdmin && !isArchived && writableSubjects.length > 0 && <p className="text-sm text-muted-foreground">Sebagai wali kelas, Anda bisa mengisi nilai semua mapel di rombel ini.</p>}
           {gridLoading && <p role="status">Memuat CP dan nilai tersimpan…</p>}
-          {gridError && <p role="alert" className="text-red-700">{gridError} <Button variant="outline" onClick={() => void run(loadGrid)}>Muat ulang nilai</Button></p>}
+          {gridError && <p role="alert" className="text-red-700">{gridError} <Button variant="outline" disabled={busy || gridLoading} onClick={() => void run(loadGrid)}>Muat ulang nilai</Button></p>}
           {mapelId && !canWrite && !readOnly && !isArchived && !gridLoading && !gridError && <p className="rounded-lg bg-muted/50 p-3 text-sm">Nilai mapel ini tersedia untuk diperiksa.</p>}
           {mapelId && !gridLoading && !gridError && <section className="space-y-3 border-t pt-3" aria-labelledby="report-cp-list-title">
             <div className="flex flex-wrap items-center justify-between gap-3">

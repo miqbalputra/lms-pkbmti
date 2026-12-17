@@ -21,6 +21,19 @@ export type AuthSession = {
 
 export type ApiError = Error & { status?: number; payload?: unknown }
 
+export class NetworkError extends Error {
+  constructor() {
+    super('Tidak dapat terhubung ke server. Periksa koneksi lalu coba lagi.')
+  }
+}
+
+function fetchApi(path: string, options: RequestInit) {
+  return fetch(apiBase + path, options).catch(error => {
+    if (error instanceof TypeError && !options.signal?.aborted) throw new NetworkError()
+    throw error
+  })
+}
+
 export function setOnUnauthorized(fn: (() => void) | null) { onUnauthorized = fn }
 export function setOnTokenRefreshed(fn: ((session: AuthSession) => void) | null) { onTokenRefreshed = fn }
 
@@ -29,7 +42,7 @@ export function setOnTokenRefreshed(fn: ((session: AuthSession) => void) | null)
 // receives 401 and the old client treated that as an intentional logout.
 export function refreshSession(): Promise<AuthSession> {
   if (!refreshInFlight) {
-    refreshInFlight = fetch(apiBase + '/auth/refresh', {
+    refreshInFlight = fetchApi('/auth/refresh', {
       method: 'POST',
       credentials: 'include',
     })
@@ -73,7 +86,7 @@ async function fetchWithToken(
   extraHeaders?: Record<string, string>,
 ) {
   const multipart = body instanceof FormData
-  const response = await fetch(apiBase + path, {
+  const response = await fetchApi(path, {
     method,
     credentials: 'include',
     headers: {
@@ -106,7 +119,9 @@ export async function request(
       const session = await refreshSession()
       onTokenRefreshed?.(session)
       r = await fetchWithToken(path, session.accessToken, method, body, signal, extraHeaders)
-    } catch {
+    } catch (error) {
+      // Losing connectivity during refresh or replay does not invalidate the session.
+      if (error instanceof NetworkError || signal?.aborted) throw error
       refreshFailed = true
       if (onUnauthorized) onUnauthorized()
     }
